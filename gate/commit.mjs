@@ -1,5 +1,6 @@
 // The rules for a command that holds a `git commit` (commitCheck in tdd.config.json). `gitHook`: the git hook
-// (commit-check.mjs) must be there and must not be skipped. It checks the rest, so nothing else is asked of Claude.
+// (commit-check.mjs) must be there and must not be skipped. It checks the rest, so nothing else is asked of Claude,
+// except in a worktree whose copy of the hook is from before 4.1 and leaves the verdicts out.
 // Without it, this file reads the command: `session` wants a test run after the last write that needs one, and with
 // judgeInBackground the commit waits for the verdicts, and until the refused writes are undone or corrected.
 import { execFileSync } from 'node:child_process'
@@ -77,13 +78,19 @@ function commitFolders(command, cwd) {
   return folders
 }
 
-/** Why the verdicts on earlier writes hold a commit back, or null. */
-async function verdictRefusal(command, project, { cwd, session }) {
+/** Whether the git hook of a checkout asks for the verdicts. Git runs the copy that the checkout holds. */
+function hookAsksVerdicts(checkout) {
+  const check = join(checkout, '.claude/skills/tdd-check/gate/commit-check.mjs')
+  return existsSync(check) && readFileSync(check, 'utf8').includes('verdicts.mjs')
+}
+
+/** Why the verdicts on earlier writes hold a commit back, or null. `isAsked` picks the checkouts that count. */
+async function verdictRefusal(command, project, { cwd, session }, isAsked) {
   const checkouts = checkoutsOf(project)
   const folders = commitFolders(command, cwd)
   // Where the command may commit anywhere, the session answers for its own writes, those of its agents included.
   const held = folders?.map((folder) => holderOf(realPath(folder), checkouts)).filter((checkout) => checkout !== undefined)
-  const { refused, unjudged } = await verdictsIn(held ?? checkouts, (record) => held !== undefined || record.session === session)
+  const { refused, unjudged } = await verdictsIn((held ?? checkouts).filter(isAsked), (record) => held !== undefined || record.session === session)
   return heldBack({ refused, unjudged }, ' in a call of their own')
 }
 
@@ -97,10 +104,12 @@ export async function commitRefusal(command, history, project, config, call) {
   const { commitCheck } = config
   const text = call ? shellText(command) : command
   const refusal = commitCheck.gitHook ? gitHookRefusal(text, project) : null
-  if (refusal !== null || (commitCheck.gitHook && call)) return refusal
-  if (commitCheck.session && isGitCommit(text)) {
+  if (refusal !== null) return refusal
+  const isHooked = commitCheck.gitHook && call !== undefined
+  if (commitCheck.session && !isHooked && isGitCommit(text)) {
     const untested = await sessionRefusal(history, project, config)
     if (untested !== null) return untested
   }
-  return config.judgeInBackground && call && commits(text) ? verdictRefusal(command, project, call) : null
+  if (!config.judgeInBackground || !call || !commits(text)) return null
+  return verdictRefusal(command, project, call, (checkout) => !isHooked || !hookAsksVerdicts(checkout))
 }
