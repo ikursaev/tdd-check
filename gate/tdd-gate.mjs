@@ -97,9 +97,14 @@ async function reasonOf(check) {
   }
 }
 
+/** EXPERIMENT: whether the mod compares the checked folders before and after this call (../hooks/compare.js). */
+const isCompared = () =>
+  /^[A-Za-z0-9_-]+$/.test(payload.tool_use_id ?? '') && existsSync(join(checkoutsOf(project)[0], '.tdd/compared', payload.tool_use_id))
+
 async function brokenRule(command) {
   const config = readConfig(project)
-  const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
+  const rules = config.compareShellWrites && isCompared() ? [] : forbiddenCommands(config)
+  const broken = rules.find(({ match }) => match.test(command))
   const call = { cwd: payload.cwd ?? project, session: payload.session_id }
   return broken?.reason ?? commitRefusal(command, history, project, config, call)
 }

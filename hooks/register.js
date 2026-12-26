@@ -5,6 +5,7 @@
 // judges a write before it runs, or in the background while the agent goes on (background.js).
 import { adoptOrphans, runAndJudge } from './background.js'
 import { checkoutOf, settingsOf } from './checkout.js'
+import { noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits } from './config.js'
 import { askModel, promptFor } from './judge.js'
 import { codeLines, isMechanicalEdit } from './mechanical.js'
@@ -64,6 +65,7 @@ async function checkWrite($, e, next, place) {
   const run = async () => {
     await leaveMarker($, e, place.checkout)
     hasRun = true
+    if (place.settings.compareShellWrites) await noteWrite($, place.checkout, e.file_path.slice(place.checkout.length + 1))
     return withNewTests($, e, place, texts, await next(e))
   }
   try {
@@ -87,6 +89,19 @@ async function onWrite($, e, next) {
   return checkWrite($, e, next, place)
 }
 
+/** Compares the checked folders before and after the command. Where that fails, the gate's text rules hold. */
+async function compareAndRun($, e, next, settings) {
+  let answer
+  const run = async () => (answer = await next(e))
+  try {
+    return await runCompared($, e, settings, needsModel, run)
+  } catch (error) {
+    if (answer === undefined) return next(e)
+    const text = `TDD check: what this command wrote could not be told (${error?.message ?? error}).`
+    return { ...answer, context: [...(answer.context ?? []), text] }
+  }
+}
+
 /** Before a commit. The gate, which runs after this, waits for the verdicts and refuses the commit without them. */
 async function onCommand($, e, next) {
   if (commits(e.command)) {
@@ -95,7 +110,9 @@ async function onCommand($, e, next) {
       .then((settings) => settings.judgeInBackground && adoptOrphans($))
       .catch(() => {})
   }
-  return next(e)
+  const settings = await settingsOf($).catch(() => null)
+  const isCompared = settings?.compareShellWrites && settings.blockShellWrites && settings.judgeInBackground
+  return isCompared && !e.run_in_background ? compareAndRun($, e, next, settings) : next(e)
 }
 
 export function register(on) {

@@ -12,6 +12,7 @@ const DEFAULTS = {
   judgeInBackground: true,
   newTests: { run: true, command: 'pytest -q', seconds: 60 },
   blockShellWrites: true,
+  compareShellWrites: false,
   commitCheck: {
     session: true,
     gitHook: false,
@@ -61,7 +62,7 @@ export function parseConfig(text) {
   config.commitCheck = filled(config.commitCheck, DEFAULTS.commitCheck, 'commitCheck')
   config.newTests = filled(config.newTests, DEFAULTS.newTests, 'newTests')
   config.skip = filled(config.skip, DEFAULTS.skip, 'skip')
-  const { folders, model, judgeInBackground, newTests, blockShellWrites, commitCheck, skip } = config
+  const { folders, model, judgeInBackground, newTests, blockShellWrites, compareShellWrites, commitCheck, skip } = config
   demand(isTexts(folders) && folders.length > 0, 'folders must be a list of at least one folder')
   const odd = folders.find((folder) => !FOLDER.test(folder))
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
@@ -73,6 +74,7 @@ export function parseConfig(text) {
   const switches = {
     judgeInBackground,
     blockShellWrites,
+    compareShellWrites,
     'newTests.run': newTests.run,
     'commitCheck.session': commitCheck.session,
     'commitCheck.gitHook': commitCheck.gitHook,
