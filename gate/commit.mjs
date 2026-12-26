@@ -11,9 +11,9 @@ function matchesPattern(path, pattern) {
   return new RegExp(`^${parts.map((part) => wild[part] ?? escaped(part)).join('')}$`).test(path)
 }
 
-function needsTests(path, { files, exclusions }) {
+function needsTests(path, { files, exclude }) {
   const matches = (patterns) => patterns.some((pattern) => matchesPattern(path, pattern))
-  return !matches(files) || matches(exclusions)
+  return !matches(files) || matches(exclude)
 }
 
 const isGitCommit = (command) => /\bgit\s+commit\b/.test(command)
@@ -34,14 +34,14 @@ function untestedWrites(history, testCommand) {
  * Why a commit in `project` must wait, or null. `config` holds the project's settings, and `history` resolves to
  * the session's commands and writes, oldest first. A write outside the project needs no tests here.
  */
-export async function commitRefusal(command, history, project, { testCommand, noTestsNeeded }) {
+export async function commitRefusal(command, history, project, { testCommand, skip }) {
   if (!isGitCommit(command)) return null
   const paths = untestedWrites(await history(), testCommand)
   const checkouts = checkoutsOf(project)
   const untested = paths?.find((path) => {
     const file = realPath(resolve(project, path))
     const checkout = holderOf(file, checkouts)
-    return checkout !== undefined && needsTests(relative(checkout, file).replaceAll('\\', '/'), noTestsNeeded)
+    return checkout !== undefined && needsTests(relative(checkout, file).replaceAll('\\', '/'), skip)
   })
   if (paths !== null && untested === undefined) return null
   const since = untested === undefined ? 'in this session' : `after the last write to ${untested}`

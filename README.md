@@ -34,16 +34,16 @@ Commit the copied folder and the settings. They are plain files, so every git wo
 {
   "folders": ["src", "tests"],
   "testCommand": "pytest",
-  "noTestsNeeded": {
+  "skip": {
     "files": ["**/*.md"],
-    "exclusions": ["**/src/**", "**/tests/**"]
+    "exclude": ["**/src/**", "**/tests/**"]
   }
 }
 ```
 
 - `folders`: the checked folders, as plain paths from the top of the checkout (`packages/api/src`). Patterns aren't allowed, because the shell rules look for each folder's last name (`src`) in the command. Name the test folder too.
 - `testCommand`: the command that runs the tests, found as words in a shell command.
-- `noTestsNeeded`: a write needs no test run before a commit when it matches `files` and none of `exclusions`. Without `exclusions`, each checked folder is one. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run.
+- `skip`: a write needs no test run before a commit when it matches `files` and none of `exclude`. Without `exclude`, each checked folder is one. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run. It never switches off the check of a write in a checked folder.
 
 The project's own file counts in all its worktrees. While it is wrong (an unknown key, broken JSON), writes to the project, commits and guarded shell commands are refused with the reason; only the file itself can be written.
 

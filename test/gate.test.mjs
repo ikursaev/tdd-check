@@ -229,7 +229,7 @@ test('the shell check before Node finds the folders in any layout of the file', 
 test('tdd.config.json sets the test command and the files that need no test run', () => {
   const project = repository()
   const files = ['**/*.md', '.claude/settings*.json']
-  configure(project, { testCommand: 'npm test', noTestsNeeded: { files, exclusions: ['docs/spec.md'] } })
+  configure(project, { testCommand: 'npm test', skip: { files, exclude: ['docs/spec.md'] } })
   const tests = use('Bash', { command: 'CI=1 npm  test -- a' })
   for (const path of ['src/a.md', '.claude/settings.json', '.claude/settings.local.json', 'docs/b/spec.md']) {
     assert.equal(commit(project, [tests, wrote(project, path)]), null, path)
@@ -243,7 +243,7 @@ test('tdd.config.json sets the test command and the files that need no test run'
 
 test('a key left out of tdd.config.json keeps its default', () => {
   const project = repository()
-  configure(project, { noTestsNeeded: { files: ['**/*.txt'] } })
+  configure(project, { skip: { files: ['**/*.txt'] } })
   assert.equal(commit(project, [PYTEST, wrote(project, 'a.txt')]), null)
   assert.notEqual(commit(project, [PYTEST, wrote(project, 'src/a.txt')]), null)
   assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.md')]), null)
@@ -252,10 +252,10 @@ test('a key left out of tdd.config.json keeps its default', () => {
 test('writes and guarded commands are refused while tdd.config.json is wrong', () => {
   const project = repository()
   const cases = [
-    [{ notestsNeeded: {} }, /unknown key "notestsNeeded"/],
-    [{ noTestsNeeded: { exclude: [] } }, /unknown key "exclude"/],
-    [{ noTestsNeeded: { files: '**/*.md' } }, /files must be a list/],
-    [{ noTestsNeeded: null }, /noTestsNeeded must be an object/],
+    [{ skipp: {} }, /unknown key "skipp"/],
+    [{ skip: { exclusions: [] } }, /unknown key "exclusions"/],
+    [{ skip: { files: '**/*.md' } }, /files must be a list/],
+    [{ skip: null }, /skip must be an object/],
     [{ testCommand: ' ' }, /testCommand must be a text/],
     [[], /must be an object/],
     [{ folders: [] }, /at least one folder/],

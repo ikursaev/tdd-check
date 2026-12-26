@@ -10,7 +10,7 @@ const FOLDER = /^\w(?:[\w.-]*\w)?(?:\/\w(?:[\w.-]*\w)?)*$/
 const defaults = (folders) => ({
   folders,
   testCommand: 'pytest',
-  noTestsNeeded: { files: ['**/*.md'], exclusions: folders.map((folder) => `**/${folder}/**`) },
+  skip: { files: ['**/*.md'], exclude: folders.map((folder) => `**/${folder}/**`) },
 })
 
 /** What is wrong with the file, for the agent. */
@@ -46,16 +46,16 @@ function parsed(text) {
 export function parseConfig(text) {
   const given = text === null ? {} : parsed(text)
   onlyKeys(given, Object.keys(defaults(FOLDERS)), CONFIG)
-  const { folders = FOLDERS, noTestsNeeded = {} } = given
+  const { folders = FOLDERS, skip = {} } = given
   demand(isTexts(folders) && folders.length > 0, 'folders must be a list of at least one folder')
   const odd = folders.find((folder) => !FOLDER.test(folder))
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
   const base = defaults(folders)
-  onlyKeys(noTestsNeeded, Object.keys(base.noTestsNeeded), 'noTestsNeeded')
-  const config = { ...base, ...given, noTestsNeeded: { ...base.noTestsNeeded, ...noTestsNeeded } }
+  onlyKeys(skip, Object.keys(base.skip), 'skip')
+  const config = { ...base, ...given, skip: { ...base.skip, ...skip } }
   demand(isText(config.testCommand), 'testCommand must be a text')
-  for (const [key, value] of Object.entries(config.noTestsNeeded)) {
-    demand(isTexts(value), `noTestsNeeded.${key} must be a list of patterns`)
+  for (const [key, value] of Object.entries(config.skip)) {
+    demand(isTexts(value), `skip.${key} must be a list of patterns`)
   }
   return config
 }
