@@ -1,0 +1,6 @@
+{
+  "folders": ["hooks", "gate", "record", "test", "tests"],
+  "skip": {
+    "files": ["**/*.md", "hooks/rules.js", "hooks/hooks.json"]
+  }
+}
