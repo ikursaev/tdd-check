@@ -24,7 +24,7 @@ const SESSION = [
 ]
 
 function transcriptOf(messages) {
-  const path = join(mkdtempSync(join(tmpdir(), 'probity-claude-mod-')), 't.jsonl')
+  const path = join(mkdtempSync(join(tmpdir(), 'tdd-check-')), 't.jsonl')
   writeFileSync(path, messages.map((message) => JSON.stringify({ type: message.role, message })).join('\n'))
   return path
 }

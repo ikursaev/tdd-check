@@ -30,6 +30,6 @@ const text = [
 ].join('\n')
 if (!process.argv.includes('--check')) writeFileSync(target, text)
 else if (readFileSync(target, 'utf8') !== text) {
-  console.error('hooks/rules.js differs from the installed Probity: run `npm run rules` in the probity-claude-mod repository')
+  console.error('hooks/rules.js differs from the installed Probity: run `npm run rules` in the tdd-check repository')
   process.exitCode = 1
 }

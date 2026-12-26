@@ -1,4 +1,4 @@
-# probity-claude-mod
+# tdd-check
 
 Test-driven development for Claude Code: it checks each write Claude makes and refuses production code that no failing test asked for. The rules and the prompt are [Probity](https://github.com/nizos/probity)'s; Probity itself isn't needed.
 
