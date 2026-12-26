@@ -23,7 +23,11 @@ def _checkout_of(path):
 def _blobs(root, names):
     listed = os.fsencode("".join(f"{name}\n" for name in names))
     command = ["git", "-C", str(root), "hash-object", "--stdin-paths"]
-    return subprocess.run(command, input=listed, capture_output=True, check=True).stdout.decode().split()
+    return (
+        subprocess.run(command, input=listed, capture_output=True, check=True)
+        .stdout.decode()
+        .split()
+    )
 
 
 def _write(path, text):
@@ -74,6 +78,10 @@ class _Recorder:
 
 def pytest_configure(config):
     # An xdist worker has `workerinput`; the main process gets every report.
-    if hasattr(config, "workerinput") or config.option.collectonly or any(name in os.environ for name in _NESTED):
+    if (
+        hasattr(config, "workerinput")
+        or config.option.collectonly
+        or any(name in os.environ for name in _NESTED)
+    ):
         return
     config.pluginmanager.register(_Recorder(Path(config.rootpath)), "tdd-record")
