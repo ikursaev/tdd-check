@@ -1,13 +1,16 @@
 #!/usr/bin/env node
-// Git pre-commit hook: pytest must have run each test file of a commit, with the content being committed.
+// Git pre-commit hook. Git runs it for a real commit only, whatever command or script makes it. It wants two things:
 //
-// It compares the staged test files with the records that ../record/tdd_record.py leaves in .tdd/ran, and runs no test.
-// How the tests ended doesn't matter, and a commit without test files needs nothing.
+// - Pytest has run each test file of the commit, with the content being committed. It compares the staged test files
+//   with the records that ../record/tdd_record.py leaves in .tdd/ran, and runs no test. How the tests ended doesn't
+//   matter, and a commit without test files needs nothing.
+// - With judgeInBackground, no write of Claude's that the commit holds is refused or without a verdict (verdicts.mjs).
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ConfigError, isSkipped, isTestFile } from '../hooks/config.js'
 import { readConfig } from './project.mjs'
+import { heldBack, verdictsOf } from './verdicts.mjs'
 
 const DIFF = ['diff', '--cached', '--no-renames', '--ignore-submodules', '-z']
 
@@ -22,18 +25,20 @@ function changedInMerge() {
   return new Set(git(...DIFF, '--name-only', other).split('\0'))
 }
 
-/** Whether a staged file holds a test. A module can be named like a test file and hold none. */
-const holdsTests = (blob) => /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(git('cat-file', 'blob', blob))
+const textOf = (blob) => git('cat-file', 'blob', blob)
 
-/** The staged test files as [path, blob], without deleted ones. In a merge, only those that match neither side. */
-function stagedTests() {
+/** Whether a staged file holds a test. A module can be named like a test file and hold none. */
+const holdsTests = (blob) => /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(textOf(blob))
+
+/** The staged files as [path, blob], without deleted ones. In a merge, only those that match neither side. */
+function stagedFiles() {
   const words = git(...DIFF, '--raw', '--no-abbrev', '--diff-filter=d').split('\0')
   const merge = changedInMerge()
   const files = []
   for (let index = 0; index + 1 < words.length; index += 2) {
     const path = words[index + 1]
     const blob = words[index].split(' ')[3]
-    if (isTestFile(path) && (merge?.has(path) ?? true) && holdsTests(blob)) files.push([path, blob])
+    if (merge?.has(path) ?? true) files.push([path, blob])
   }
   return files
 }
@@ -44,17 +49,24 @@ function problemOf([path, blob]) {
   return readFileSync(record, 'utf8').trim() === blob ? null : `${path} (changed since its last run, or staged only in part)`
 }
 
-function problems() {
+function untested(files, config) {
+  const tests = files.filter(([path, blob]) => isTestFile(path) && !isSkipped(path, config) && holdsTests(blob))
+  const found = tests.map(problemOf).filter((problem) => problem !== null)
+  return found.length > 0 ? `run these test files as staged, then commit:\n- ${found.join('\n- ')}` : null
+}
+
+async function problems() {
   const config = readConfig(top)
   if (!config.commitCheck.gitHook) return []
-  const files = stagedTests().filter(([path]) => !isSkipped(path, config))
-  return files.map(problemOf).filter((problem) => problem !== null)
+  const files = stagedFiles()
+  const texts = new Map(files.map(([path, blob]) => [path, () => textOf(blob)]))
+  const held = config.judgeInBackground ? heldBack(await verdictsOf(top, texts)) : null
+  return [untested(files, config), held].filter((problem) => problem !== null)
 }
 
 try {
-  const found = problems()
-  if (found.length > 0) {
-    console.error(`tdd-check: run these test files as staged, then commit:\n- ${found.join('\n- ')}`)
+  for (const problem of await problems()) {
+    console.error(`tdd-check: ${problem}`)
     process.exitCode = 1
   }
 } catch (error) {

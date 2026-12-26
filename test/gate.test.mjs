@@ -315,21 +315,62 @@ test('commitCheck.session: false lets a commit through', () => {
   assert.equal(run(project, 'git commit --no-verify -m x'), null)
 })
 
-test('commitCheck.gitHook wants the git hook there and never skipped', () => {
+/** A project whose commits a git hook checks. */
+function withGitHook() {
   const project = repository()
-  configure(project, { commitCheck: { session: false, gitHook: true } })
-  assert.match(run(project, 'git commit -m x'), /git hook .* is missing/)
-  assert.equal(run(project, 'git status && git log -n 3'), null)
+  configure(project, { commitCheck: { gitHook: true } })
   writeFileSync(join(project, '.git/hooks/pre-commit'), 'exec node gate/commit-check.mjs')
+  return project
+}
+
+test('commitCheck.gitHook wants the git hook there and never skipped', () => {
+  const project = withGitHook()
   for (const command of ['git commit -m x', 'git commit --amend --no-edit', 'git log -n 3 && git commit -qam "x"']) {
     assert.equal(run(project, command), null, command)
   }
-  const skipping = ['git commit --no-verify -m x', 'git commit -nm x', 'git -C . commit -an', 'git -c core.hooksPath=/dev/null commit -m x', 'git config core.hooksPath /tmp']
+  const skipping = [
+    'git commit --no-verify -m x',
+    'git commit -nm x',
+    'git -C . commit -an',
+    'git commit -m x "--no-verify"',
+    'git -c core.hooksPath=/dev/null commit -m x',
+    'git config core.hooksPath /tmp',
+    'git config core.hooksPath "$X"',
+    'git config --unset core.hooksPath',
+    'bash -c "git commit --no-verify -m x"',
+    'bash <<EOF\ngit commit -n -m x\nEOF',
+    'echo "$(git commit -n -m x)"',
+  ]
   for (const command of skipping) assert.match(run(project, command), /without --no-verify/, command)
   writeFileSync(join(project, '.git/hooks/pre-commit'), 'exec pre-commit')
-  assert.match(run(project, 'git commit -m x'), /is missing/)
+  assert.match(run(project, 'git commit -m x'), /git hook .* is missing/)
+  assert.equal(run(project, 'git status && git log -n 3'), null)
   writeFileSync(join(project, '.pre-commit-config.yaml'), 'entry: node gate/commit-check.mjs')
   assert.equal(run(project, 'git commit -m x'), null)
+})
+
+test('text that only names a commit or its options is no commit', () => {
+  const project = withGitHook()
+  const commands = [
+    'git commit -m "say --no-verify and -n"',
+    "git commit -F - <<'EOF'\nnever git commit --no-verify\nEOF",
+    'git commit -m x # not --no-verify',
+    'git config core.hooksPath',
+    'git config --get core.hooksPath 2>/dev/null; ls',
+  ]
+  for (const command of commands) assert.equal(run(project, command), null, command)
+  writeFileSync(join(project, '.git/hooks/pre-commit'), '')
+  for (const command of ['python3 build/a.py "git commit -m x"', "cat > build/a.sh <<'EOF'\ngit commit -m x\nEOF"]) {
+    assert.equal(run(project, command), null, command)
+  }
+})
+
+test('with commitCheck.gitHook the hook answers for the writes, not the session', () => {
+  const project = withGitHook()
+  assert.equal(commit(project, [wrote(project, 'src/a.py')]), null)
+  put(join(project, 'src/a.py'), 'A = 2\n')
+  put(join(project, '.tdd/refused/src/a.py.json'), { entries: [{ id: 'w1', before: null, reason: 'no', session: 's1' }] })
+  assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
 })
 
 const put = (path, data) => {

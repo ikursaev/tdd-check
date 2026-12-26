@@ -32,21 +32,28 @@ function isCommitted(checkout, file) {
   return execFileSync('git', args, { encoding: 'utf8' }) === ''
 }
 
-/** The writes without a verdict, as { file, before, at, failed, agent, session }. One that never ran doesn't count. */
-const pendingIn = (checkout) =>
-  readAll(join(checkout, '.tdd/pending'))
-    .map(([, record]) => record)
-    .filter(({ file, before }) => textOf(join(checkout, file)) !== before)
+/** The records of writes without a verdict: { file, before, at, failed, agent, session }. */
+const pendingIn = (checkout) => readAll(join(checkout, '.tdd/pending')).map(([, record]) => record)
+
+/** The refused writes by file, as [file, entries]. */
+const refusalsIn = (checkout) =>
+  readAll(join(checkout, '.tdd/refused')).map(([name, { entries }]) => [name.replaceAll('\\', '/').replace(/\.json$/, ''), entries])
+
+/** What `pending` lists once no judge is at work on it any more or the time is up. */
+async function settled(pending) {
+  const isAwaited = ({ at, failed }) => failed === undefined && Date.now() - at < JUDGE_LIFE
+  const end = Date.now() + WAIT
+  while (Date.now() < end && pending().some(isAwaited)) await sleep(STEP)
+  return pending()
+}
 
 /** The refused writes. Those of a file that is back to its earlier or its committed text are over and removed. */
 function refusedIn(checkout) {
-  const folder = join(checkout, '.tdd/refused')
-  return readAll(folder).flatMap(([name, { entries }]) => {
-    const file = name.replaceAll('\\', '/').replace(/\.json$/, '')
+  return refusalsIn(checkout).flatMap(([file, entries]) => {
     if (textOf(join(checkout, file)) !== entries[0].before && !isCommitted(checkout, file)) {
       return entries.map((entry) => ({ ...entry, file, checkout }))
     }
-    rmSync(join(folder, name), { force: true })
+    rmSync(join(checkout, '.tdd/refused', `${file}.json`), { force: true })
     return []
   })
 }
@@ -56,13 +63,37 @@ function refusedIn(checkout) {
  * on them any more or the time is up. `concerns` picks the records by their agent and session.
  */
 export async function verdictsIn(checkouts, concerns) {
-  const isAwaited = ({ at, failed }) => failed === undefined && Date.now() - at < JUDGE_LIFE
-  const pending = () => checkouts.flatMap(pendingIn).filter(concerns)
-  const end = Date.now() + WAIT
-  while (Date.now() < end && pending().some(isAwaited)) await sleep(STEP)
+  // One that never ran doesn't count.
+  const hasRun = (checkout) => ({ file, before }) => textOf(join(checkout, file)) !== before
+  const pending = () => checkouts.flatMap((checkout) => pendingIn(checkout).filter(hasRun(checkout))).filter(concerns)
   // In this order: a verdict that comes in between shows up as a refusal.
-  const unjudged = pending()
+  const unjudged = await settled(pending)
   return { refused: checkouts.flatMap(refusedIn).filter(concerns), unjudged }
 }
 
+/**
+ * The same for the writes that a commit in the checkout holds. `texts` maps each file it changes to a function that
+ * gives its text there. The disk isn't asked, and no record is removed: pre-commit puts unstaged changes away meanwhile.
+ */
+export async function verdictsOf(checkout, texts) {
+  const holds = (file, before) => texts.has(file) && texts.get(file)() !== before
+  const unjudged = await settled(() => pendingIn(checkout).filter(({ file, before }) => holds(file, before)))
+  const refused = refusalsIn(checkout).filter(([file, entries]) => holds(file, entries[0].before))
+  return { refused: refused.flatMap(([file, entries]) => entries.map((entry) => ({ ...entry, file }))), unjudged }
+}
+
 export const listed = (writes) => writes.map(({ file, reason }) => `- ${file}: ${reason}`).join('\n')
+
+/** Why these writes hold a commit back, or null. `how` adds to what must be done with the refused ones. */
+export function heldBack({ refused, unjudged }, how = '') {
+  const parts = []
+  if (refused.length > 0) parts.push(`undo or correct these refused writes${how}, then commit:\n${listed(refused)}`)
+  if (unjudged.length > 0) {
+    const files = unjudged.map(({ file, failed }) => ({ file, reason: failed ?? 'still being judged' }))
+    parts.push(
+      'these writes have no verdict yet. A command of Claude Code that names `git commit` has them judged: commit ' +
+        `again that way; if that fails too, stop and report it:\n${listed(files)}`,
+    )
+  }
+  return parts.length > 0 ? parts.join('\n') : null
+}

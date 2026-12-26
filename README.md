@@ -45,9 +45,9 @@ If the gate fails, the call is blocked. `disableAllHooks` turns everything off.
 ## Verdicts
 A write runs at once and is judged meanwhile, usually within 5 seconds. If it is refused, the agent is told and must undo or correct it. The next write of that file is judged from the text before the refusal.
 
-- **Commit:** waits for the verdicts, up to 60 seconds. Refused while a write in that checkout is refused or unjudged. If the command doesn't show where it commits, only the session's own writes count.
+- **Commit:** waits for the verdicts on the writes it holds, up to 60 seconds. Refused while one of them is refused or unjudged. See [Commits](#commits).
 - **End of a turn:** waits too, and tells the agent once of its own refused writes.
-- **No verdict** (API error, closed app, ended session): the write stays unjudged. The next commit asks the model again, from any session.
+- **No verdict** (API error, closed app, ended session): the write stays unjudged. The next `git commit` that Claude runs asks the model again, from any session.
 
 With `judgeInBackground: false`, each write waits for its verdict and a refused one never runs.
 
@@ -88,16 +88,21 @@ With `judgeInBackground: false`, each write waits for its verdict and a refused 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
 ## Commits
-Two rules, each `true` or `false` in `commitCheck`:
+`commitCheck` has two rules, each `true` or `false`. With `gitHook`, Claude's commits are held to that one only.
 
-| | `session` | `gitHook` |
+| | `gitHook` | `session` |
 |---|---|---|
-| Commit needs | Any run of `testCommand` after Claude's last write | A pytest run of each test file in it that holds a test, with the content being committed |
-| Without test files | Same | Nothing |
-| Applies to | Claude | Everyone who commits |
-| Set up by | Nothing | `/tdd-check:setup`, once per clone |
+| Checked by | A git hook, in every commit | The gate, in Claude's commands that name `git commit` |
+| Tests | Pytest ran each test file in the commit that holds a test, with the content being committed | Any run of `testCommand` after Claude's last write |
+| Verdicts | On the writes the commit holds | On all writes in that checkout. If the command doesn't show where it commits, on the session's own |
+| Applies to | Everyone who commits | Claude, without `gitHook` |
+| Set up by | `/tdd-check:setup`, once per clone | Nothing |
 
-Neither looks at whether the tests passed. `gitHook` runs no tests; in a merge it only wants test files that match neither side. `git commit --no-verify` skips it; Claude can't use that option.
+Neither looks at whether the tests passed.
+
+`gitHook` runs no tests. It sees commits made by scripts too, and text that only mentions a commit never triggers it. In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
+
+With `gitHook`, the gate refuses Claude's `git commit` in a clone without the hook, `--no-verify`, and changes to `core.hooksPath`. It ignores quoted text, but doesn't look into scripts.
 
 ## Files written
 `.tdd/` in each checkout, ignored by git:
