@@ -2,7 +2,7 @@ import type { HookFor, On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 type ModelReply = Awaited<ReturnType<HookFor<'model.complete'>>>
-type Seen = { prompts: string[]; written: Record<string, string>; ran: number }
+type Seen = { prompts: string[]; models: unknown[]; written: Record<string, string>; ran: number }
 
 const FILE = '/repo/src/a.py'
 const OLD = 'import os\n\nLIMIT = 3\n'
@@ -34,12 +34,13 @@ function stubModel(on: On, seen: Seen, reply: (attempt: number) => ModelReply) {
   on('session.messages', () => ({ value: [] }))
   on('model.complete', ($, e) => {
     seen.prompts.push(String(e.prompt))
+    seen.models.push(e.model)
     return reply(seen.prompts.length)
   })
 }
 
 function session(on: On, reply: (attempt: number) => ModelReply, config?: string) {
-  const seen: Seen = { prompts: [], written: {}, ran: 0 }
+  const seen: Seen = { prompts: [], models: [], written: {}, ran: 0 }
   stubFiles(on, seen, config)
   stubModel(on, seen, reply)
   on('tool.call', () => {
@@ -142,6 +143,15 @@ test('tdd.config.json sets the checked folders, a worktree inside one included',
   for (const file_path of others) await $.tool.call({ tool: 'Write', file_path, content: 'x = 1\n' })
   expect(seen.prompts.length).toBe(checked.length)
   expect(seen.ran).toBe(checked.length + others.length)
+})
+
+test('tdd.config.json sets the model and the files the mod leaves alone', async ($, on) => {
+  const seen = session(on, () => PASS, '{"model": "sonnet", "skip": {"files": ["src/gen/**"], "exclude": ["src/gen/main.py"]}}')
+  await $.tool.call({ tool: 'Write', file_path: '/repo/src/gen/a.py', content: 'x = 1\n' })
+  expect(seen.models).toEqual([])
+  await $.tool.call({ tool: 'Write', file_path: '/repo/src/gen/main.py', content: 'x = 1\n' })
+  expect(seen.models).toEqual(['sonnet'])
+  expect(seen.ran).toBe(2)
 })
 
 test('while tdd.config.json is wrong, only the file itself can be written in the project', async ($, on) => {

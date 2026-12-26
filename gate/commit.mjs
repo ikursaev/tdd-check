@@ -1,20 +1,7 @@
 // The commit rule: `git commit` waits until the tests have run after the last write that needs them.
 import { relative, resolve } from 'node:path'
+import { escaped, isSkipped } from '../hooks/config.js'
 import { checkoutsOf, holderOf, realPath } from './project.mjs'
-
-const escaped = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
-
-/** `*` stands for any text without a slash, `**` for any folders. Unlike path.matchesGlob, both match hidden names. */
-function matchesPattern(path, pattern) {
-  const parts = pattern.split(/(\*\*\/|\*\*|\*)/)
-  const wild = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*' }
-  return new RegExp(`^${parts.map((part) => wild[part] ?? escaped(part)).join('')}$`).test(path)
-}
-
-function needsTests(path, { files, exclude }) {
-  const matches = (patterns) => patterns.some((pattern) => matchesPattern(path, pattern))
-  return !matches(files) || matches(exclude)
-}
 
 const isGitCommit = (command) => /\bgit\s+commit\b/.test(command)
 
@@ -34,14 +21,15 @@ function untestedWrites(history, testCommand) {
  * Why a commit in `project` must wait, or null. `config` holds the project's settings, and `history` resolves to
  * the session's commands and writes, oldest first. A write outside the project needs no tests here.
  */
-export async function commitRefusal(command, history, project, { testCommand, skip }) {
+export async function commitRefusal(command, history, project, config) {
   if (!isGitCommit(command)) return null
+  const { testCommand } = config
   const paths = untestedWrites(await history(), testCommand)
   const checkouts = checkoutsOf(project)
   const untested = paths?.find((path) => {
     const file = realPath(resolve(project, path))
     const checkout = holderOf(file, checkouts)
-    return checkout !== undefined && needsTests(relative(checkout, file).replaceAll('\\', '/'), skip)
+    return checkout !== undefined && !isSkipped(relative(checkout, file).replaceAll('\\', '/'), config)
   })
   if (paths !== null && untested === undefined) return null
   const since = untested === undefined ? 'in this session' : `after the last write to ${untested}`

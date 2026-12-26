@@ -37,7 +37,10 @@ async function holderOf($, path, project) {
   return null
 }
 
-/** The project's checkout that holds the file in a checked folder, or null. Throws when the config is wrong. */
+/**
+ * The project's checkout that holds the file in a checked folder, with the project's settings, or null. Throws when
+ * the config is wrong.
+ */
 export async function checkoutOf($, path) {
   if (!path.startsWith('/') || /\/\.{1,2}\//.test(path)) return null
   const project = await projectOf($)
@@ -47,5 +50,5 @@ export async function checkoutOf($, path) {
   const checkout = await holderOf($, path, project)
   if (checkout === null) return null
   const settings = parseConfig((await $.fs.exists(config)) ? await $.fs.read(config) : null)
-  return isChecked(path.slice(checkout.length + 1), settings) ? checkout : null
+  return isChecked(path.slice(checkout.length + 1), settings) ? { checkout, settings } : null
 }

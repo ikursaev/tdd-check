@@ -3,16 +3,16 @@
 
 export const CONFIG = 'tdd.config.json'
 
-const FOLDERS = ['src', 'tests']
 // A plain path below the top. The shell rules look for its last name as a word, so a name starts and ends as one.
 const FOLDER = /^\w(?:[\w.-]*\w)?(?:\/\w(?:[\w.-]*\w)?)*$/
 
-const defaults = (folders) => ({
-  folders,
+const DEFAULTS = {
+  folders: ['src', 'tests'],
+  model: 'opus',
   blockShellWrites: true,
   testCommand: 'pytest',
-  skip: { files: ['**/*.md'], exclude: folders.map((folder) => `**/${folder}/**`) },
-})
+  skip: { files: ['**/*.md'], exclude: [] },
+}
 
 /** What is wrong with the file, for the agent. */
 export class ConfigError extends Error {
@@ -43,25 +43,43 @@ function parsed(text) {
   }
 }
 
+/** The given object over its defaults, after refusing a key that has none. */
+function filled(given, base, where) {
+  onlyKeys(given, Object.keys(base), where)
+  return { ...base, ...given }
+}
+
 /** The settings in the file's text, null when there is no file. A key that is left out keeps its default. */
 export function parseConfig(text) {
-  const given = text === null ? {} : parsed(text)
-  onlyKeys(given, Object.keys(defaults(FOLDERS)), CONFIG)
-  const { folders = FOLDERS, skip = {} } = given
+  const config = filled(text === null ? {} : parsed(text), DEFAULTS, CONFIG)
+  config.skip = filled(config.skip, DEFAULTS.skip, 'skip')
+  const { folders, model, blockShellWrites, testCommand, skip } = config
   demand(isTexts(folders) && folders.length > 0, 'folders must be a list of at least one folder')
   const odd = folders.find((folder) => !FOLDER.test(folder))
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
-  const base = defaults(folders)
-  onlyKeys(skip, Object.keys(base.skip), 'skip')
-  const config = { ...base, ...given, skip: { ...base.skip, ...skip } }
-  demand(typeof config.blockShellWrites === 'boolean', 'blockShellWrites must be true or false')
-  demand(isText(config.testCommand), 'testCommand must be a text')
-  for (const [key, value] of Object.entries(config.skip)) {
-    demand(isTexts(value), `skip.${key} must be a list of patterns`)
-  }
+  demand(isText(model), 'model must be a text')
+  demand(isText(testCommand), 'testCommand must be a text')
+  demand(typeof blockShellWrites === 'boolean', 'blockShellWrites must be true or false')
+  for (const [key, value] of Object.entries(skip)) demand(isTexts(value), `skip.${key} must be a list of patterns`)
   return config
 }
 
-/** Whether a path, relative to its checkout, lies in a checked folder. Some file systems ignore case. */
-export const isChecked = (path, { folders }) =>
-  folders.some((folder) => path.toLowerCase().startsWith(`${folder.toLowerCase()}/`))
+/** `*` stands for any text without a slash, `**` for any folders. Unlike path.matchesGlob, both match hidden names. */
+function matchesPattern(path, pattern) {
+  const wild = { '**/': '(?:.*/)?', '**': '.*', '*': '[^/]*' }
+  const parts = pattern.split(/(\*\*\/|\*\*|\*)/)
+  return new RegExp(`^${parts.map((part) => wild[part] ?? escaped(part)).join('')}$`).test(path)
+}
+
+/** The text as a regular expression that matches it. */
+export const escaped = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+
+/** Whether every check leaves a file alone. Its path is relative to its checkout. */
+export function isSkipped(path, { skip }) {
+  const matches = (patterns) => patterns.some((pattern) => matchesPattern(path, pattern))
+  return matches(skip.files) && !matches(skip.exclude)
+}
+
+/** Whether writes to a file are checked: it lies in a checked folder. Some file systems ignore case. */
+export const isChecked = (path, settings) =>
+  settings.folders.some((folder) => path.toLowerCase().startsWith(`${folder.toLowerCase()}/`)) && !isSkipped(path, settings)

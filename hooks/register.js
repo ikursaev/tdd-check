@@ -8,7 +8,6 @@ import { ConfigError } from './config.js'
 import { codeLines, isMechanicalEdit } from './mechanical.js'
 import { promptBlocks, readVerdict, recentEvents } from './prompt.js'
 
-const MODEL = 'opus'
 // Enough for ten events, also when one reply holds many parallel calls.
 const MESSAGES = 60
 const ATTEMPTS = 2
@@ -38,13 +37,13 @@ function addsOneTest(path, before, after) {
   return old !== null && now !== null && count(now) - count(old) === 1
 }
 
-async function askModel($, e, checkout, before, after) {
+async function askModel($, e, { checkout, settings }, before, after) {
   const messages = await $.session.messages({ as: 'api', last: MESSAGES, ...(e.agentId && { agentId: e.agentId }) })
   if (!Array.isArray(messages)) return unjudged("the session's messages can't be read")
   const prompt = promptBlocks(recentEvents(messages, e.tool_use_id), before, e.file_path, after)
   let why
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
-    const reply = await $.model.complete({ model: MODEL, prompt, timeoutMs: 60_000 })
+    const reply = await $.model.complete({ model: settings.model, prompt, timeoutMs: 60_000 })
     const verdict = reply.isAnswered ? readVerdict(reply.text) : null
     await logUsage($, e, checkout, attempt, verdict, reply)
     if (verdict) return verdict
@@ -66,14 +65,14 @@ async function logUsage($, e, checkout, attempt, verdict, reply) {
   }
 }
 
-async function judge($, e, checkout) {
+async function judge($, e, place) {
   const before = (await $.fs.exists(e.file_path)) ? await $.fs.read(e.file_path) : null
   const after = textAfter(e, before)
   if (after === null) {
     return { kind: 'violation', reason: 'old_string must match exactly one place in the file. Read the file again and copy the text; use Write for a new file.' }
   }
   if (isMechanicalEdit(e.file_path, before ?? '', after) || addsOneTest(e.file_path, before ?? '', after)) return PASS
-  return askModel($, e, checkout, before, after)
+  return askModel($, e, place, before, after)
 }
 
 /** The folder ignores itself, so the project's own .gitignore needs no entry. */
@@ -84,17 +83,17 @@ async function leaveMarker($, e, checkout) {
 }
 
 async function check($, e, next) {
-  let checkout
+  let place
   try {
-    checkout = await checkoutOf($, e.file_path)
+    place = await checkoutOf($, e.file_path)
   } catch (error) {
     if (error instanceof ConfigError) return { deny: `TDD check: ${error.message}` }
     throw error
   }
-  if (checkout === null) return next(e)
-  const verdict = await judge($, e, checkout).catch((error) => unjudged(error?.message ?? String(error)))
+  if (place === null) return next(e)
+  const verdict = await judge($, e, place).catch((error) => unjudged(error?.message ?? String(error)))
   if (verdict.kind !== 'pass') return { deny: `TDD check: ${verdict.reason}` }
-  await leaveMarker($, e, checkout)
+  await leaveMarker($, e, place.checkout)
   return next(e)
 }
 

@@ -32,7 +32,7 @@ If a project has the copy and you have the plugin, only the plugin loads. `/plug
 ## Checks
 | Action | Rule |
 |---|---|
-| Write or Edit in a checked folder | Needs a failing test. Judged by Opus; refused if it can't be judged. |
+| Write or Edit in a checked folder | Needs a failing test. Judged by the model; refused if it can't be judged. |
 | Same, Python: only imports, comments or deletions, or one new test | Passes without the model. |
 | Shell command | Refused if its text looks like a write to a checked folder. |
 | `git commit` | Refused until the tests have run after the last write that needs them. |
@@ -47,19 +47,21 @@ If the gate fails, the call is blocked. `disableAllHooks` turns everything off.
 ```json
 {
   "folders": ["src", "tests"],
+  "model": "opus",
   "blockShellWrites": true,
   "testCommand": "pytest",
   "skip": {
     "files": ["**/*.md"],
-    "exclude": ["**/src/**", "**/tests/**"]
+    "exclude": []
   }
 }
 ```
 
 - `folders`: checked folders, tests included. Plain paths, no patterns.
+- `model`: judges the writes. A cheaper one is less careful.
 - `blockShellWrites`: `false` allows shell writes to checked folders, unchecked.
 - `testCommand`: what counts as a test run before a commit.
-- `skip`: files that need no test run before a commit, unless they match `exclude` (default: the checked folders). Writes are still checked. `*` stops at a slash, `**` doesn't.
+- `skip`: files the write and commit checks ignore, unless they match `exclude`. `*` stops at a slash, `**` doesn't. Shell commands are judged by folder only.
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 

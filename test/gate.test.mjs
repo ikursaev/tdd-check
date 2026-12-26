@@ -172,11 +172,8 @@ test('a commit needs a test run after the last write that is not documentation',
   assert.equal(commit(project, [wrote(project, 'src/a.py'), PYTEST, TEXT]), null)
   assert.match(commit(project, [PYTEST, wrote(project, 'src/a.py')]), /after the last write to .*src\/a\.py/)
   assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.toml'), wrote(project, 'a.md')]), null)
-  for (const path of ['a.md', 'docs/a.md', '.claude/skills/b/a.md']) {
+  for (const path of ['a.md', 'src/a.md', '.claude/skills/b/a.md']) {
     assert.equal(commit(project, [wrote(project, path)]), null, path)
-  }
-  for (const path of ['src/a.md', 'web/src/.b/a.md', '.c/tests/a.md']) {
-    assert.notEqual(commit(project, [PYTEST, wrote(project, path)]), null, path)
   }
 })
 
@@ -206,8 +203,21 @@ test('tdd.config.json sets the checked folders', () => {
   for (const command of ['echo x > src/a.py', 'echo x > packages/api/codeXd/a.ts', 'ls lib']) {
     assert.equal(run(project, command), null, command)
   }
-  assert.notEqual(commit(project, [PYTEST, wrote(project, 'lib/a.md')]), null)
-  assert.equal(commit(project, [PYTEST, wrote(project, 'src/a.md')]), null)
+})
+
+test('a skipped file needs neither a marker nor a test run, unless it is excluded', () => {
+  const project = repository()
+  assert.equal(write(project, join(project, 'src/a.md')), null)
+  configure(project, { skip: { files: ['src/gen/**', '**/*.md'], exclude: ['**/tests/**', 'src/gen/main.py'] } })
+  for (const path of ['src/gen/a.py', 'src/.b/a.md']) {
+    assert.equal(write(project, join(project, path)), null, path)
+    assert.equal(commit(project, [PYTEST, wrote(project, path)]), null, path)
+  }
+  for (const path of ['src/a.py', 'src/gen/main.py', 'tests/a.md']) {
+    assert.match(write(project, join(project, path)), /did not run/, path)
+    assert.notEqual(commit(project, [PYTEST, wrote(project, path)]), null, path)
+  }
+  assert.notEqual(commit(project, [PYTEST, wrote(project, '.c/tests/a.md')]), null)
 })
 
 test('blockShellWrites: false lets shell commands write, and changes no other check', () => {
@@ -257,7 +267,7 @@ test('a key left out of tdd.config.json keeps its default', () => {
   const project = repository()
   configure(project, { skip: { files: ['**/*.txt'] } })
   assert.equal(commit(project, [PYTEST, wrote(project, 'a.txt')]), null)
-  assert.notEqual(commit(project, [PYTEST, wrote(project, 'src/a.txt')]), null)
+  assert.equal(commit(project, [PYTEST, wrote(project, 'src/a.txt')]), null)
   assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.md')]), null)
 })
 
@@ -268,6 +278,7 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
     [{ skip: { exclusions: [] } }, /unknown key "exclusions"/],
     [{ skip: { files: '**/*.md' } }, /files must be a list/],
     [{ skip: null }, /skip must be an object/],
+    [{ model: '' }, /model must be a text/],
     [{ testCommand: ' ' }, /testCommand must be a text/],
     [{ blockShellWrites: 'false' }, /blockShellWrites must be true or false/],
     [[], /must be an object/],
