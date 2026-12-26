@@ -126,7 +126,7 @@ export function shellText(command) {
       i += heredoc[0].length
     } else if (/[\s;&|()<>`]/.test(char)) {
       endWord()
-      out += char
+      out += char === '\n' ? ';\n' : char // A new line ends a command.
       i += 1
       if (/[;&|()\n`]/.test(char)) words = []
       if (char !== '\n') continue
