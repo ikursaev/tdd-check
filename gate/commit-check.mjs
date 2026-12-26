@@ -22,6 +22,9 @@ function changedInMerge() {
   return new Set(git(...DIFF, '--name-only', other).split('\0'))
 }
 
+/** Whether a staged file holds a test. A module can be named like a test file and hold none. */
+const holdsTests = (blob) => /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(git('cat-file', 'blob', blob))
+
 /** The staged test files as [path, blob], without deleted ones. In a merge, only those that match neither side. */
 function stagedTests() {
   const words = git(...DIFF, '--raw', '--no-abbrev', '--diff-filter=d').split('\0')
@@ -29,7 +32,8 @@ function stagedTests() {
   const files = []
   for (let index = 0; index + 1 < words.length; index += 2) {
     const path = words[index + 1]
-    if (isTestFile(path) && (merge?.has(path) ?? true)) files.push([path, words[index].split(' ')[3]])
+    const blob = words[index].split(' ')[3]
+    if (isTestFile(path) && (merge?.has(path) ?? true) && holdsTests(blob)) files.push([path, blob])
   }
   return files
 }

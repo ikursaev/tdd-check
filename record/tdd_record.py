@@ -55,8 +55,8 @@ class _Recorder:
         self.ran.add(report.nodeid.split("::")[0])
 
     def pytest_collectreport(self, report):
-        # A file that can't be imported, skips itself or holds no test has no test to report.
-        if not report.passed or not report.result:
+        # A file that can't be imported, or that skips itself, has no test to report.
+        if not report.passed:
             self.ran.add(report.nodeid.split("::")[0])
 
     def _files(self):

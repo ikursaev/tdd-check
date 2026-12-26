@@ -65,7 +65,7 @@ test('a changed test file needs another run, other changes do not', () => {
 
 test('it does not matter how the run ended', () => {
   const project = repository()
-  const texts = [FAILING, 'import nothing_here\n', 'import pytest\npytest.skip("x", allow_module_level=True)\n']
+  const texts = [FAILING, `import nothing_here\n${PASSING}`, `import pytest\npytest.skip("x", allow_module_level=True)\n${PASSING}`]
   for (const text of texts) {
     put(project, { 'tests/test_a.py': text })
     pytest(project)
@@ -101,13 +101,14 @@ test('several commits can follow one run with parallel workers', () => {
   assert.equal(commit(project), null)
 })
 
-test('a file named like a test file that holds no test needs its own run too', () => {
+test('a file named like a test file that holds no test needs no run', () => {
   const project = repository()
-  put(project, { 'src/test_services.py': 'B = 1\n' })
-  pytest(project, '-k', 'nothing', 'tests')
-  assert.match(commit(project), /test_services\.py \(no run is recorded\)/)
-  pytest(project, 'src/test_services.py')
+  put(project, { 'src/test_services.py': 'def services():\n    return 1\n' })
   assert.equal(commit(project), null)
+  for (const text of ['async def test_a():\n    pass\n', 'class TestA:\n    test_b = None\n']) {
+    put(project, { 'src/test_services.py': text })
+    assert.match(commit(project), /test_services\.py \(no run is recorded\)/, text)
+  }
 })
 
 test('the installer adds no conftest.py when another one loads the recorder', () => {

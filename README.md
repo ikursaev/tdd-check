@@ -92,7 +92,7 @@ Two rules, each `true` or `false` in `commitCheck`:
 
 | | `session` | `gitHook` |
 |---|---|---|
-| Commit needs | Any run of `testCommand` after Claude's last write | A pytest run of each test file in it, with the content being committed |
+| Commit needs | Any run of `testCommand` after Claude's last write | A pytest run of each test file in it that holds a test, with the content being committed |
 | Without test files | Same | Nothing |
 | Applies to | Claude | Everyone who commits |
 | Set up by | Nothing | `/tdd-check:setup`, once per clone |

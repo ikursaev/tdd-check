@@ -1,6 +1,6 @@
 {
   "name": "tdd-check",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "private": true,
   "description": "Test-driven development for Claude Code: a mod that checks each write, and a gate that enforces it",
   "license": "MIT",
