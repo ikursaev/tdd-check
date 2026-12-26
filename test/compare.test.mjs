@@ -221,13 +221,9 @@ test('text rules hold for what goes on after the call', async () => {
   assert.deepEqual(running(), [])
 })
 
-test('shellWrites: refuse stops a command by its text, allow judges nothing', async () => {
-  configure({ shellWrites: 'refuse' })
+test('without judgeInBackground the text rules hold', async () => {
+  configure({ judgeInBackground: false })
   assert.match((await bash('echo "x = 1" >> src/a.py')).refused, /Edit\/Write/)
-  configure({ shellWrites: 'allow' })
-  assert.equal((await bash('echo "x = 1" >> src/a.py')).status, 0)
-  await quiet()
-  assert.deepEqual(world.judged, [])
   configure()
 })
 

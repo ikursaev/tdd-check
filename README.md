@@ -73,7 +73,7 @@ The mod compares the checked folders before and after each command, so what a co
 - **Write and commit in one command:** the commit is refused.
 - **When the comparison fails:** before the command, the text rules hold. After it, a commit of what changed since is refused, and the next `git commit` that Claude runs compares again.
 
-The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background, commands that start a job (`&`, `setsid`, `nohup`), and with `shellWrites: "refuse"` or `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&`.
+The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background, commands that start a job (`&`, `setsid`, `nohup`), and with `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&`.
 
 Not seen: a script that writes to a worktree its command doesn't name. Changes that another program makes while a command runs are taken for the command's.
 
@@ -90,7 +90,6 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
     "command": "pytest -q",
     "seconds": 60
   },
-  "shellWrites": "judge",
   "skip": {
     "files": ["**/*.md"],
     "exclude": []
@@ -102,10 +101,9 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 - `model`: judges the writes. A cheaper one is less careful.
 - `judgeInBackground`: see [Verdicts](#verdicts).
 - `newTests`: runs the tests that a write or a shell command adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`. A command without `pytest` also turns off the rule that test files must have run before a commit.
-- `shellWrites`: what happens to files that a shell command changes in checked folders. `judge`: see [Shell commands](#shell-commands). `refuse`: only the text rules, so such a command doesn't run. `allow`: not checked.
 - `skip`: files every check ignores, unless they match `exclude`. `*` stops at a slash, `**` doesn't. The text rules look at folders only.
 
-`commitCheck`, `blockShellWrites` and `compareShellWrites`, from 4.x, are ignored.
+`commitCheck`, `blockShellWrites`, `compareShellWrites` and `shellWrites`, from earlier versions, are ignored.
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 

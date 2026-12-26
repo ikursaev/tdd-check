@@ -168,17 +168,6 @@ test('a skipped file needs no marker, unless it is excluded', () => {
   }
 })
 
-test('shellWrites: allow lets shell commands write, and changes no other check', () => {
-  const project = repository()
-  configure(project, { shellWrites: 'allow' })
-  for (const command of ['echo x > src/a.py', 'git apply build/x.diff', 'sed -i s/a/b/ src/a.py']) {
-    assert.equal(run(project, command), null, command)
-  }
-  assert.match(write(project, join(project, 'src/a.py')), /did not run/)
-  configure(project, { shellWrites: 'refuse' })
-  assert.notEqual(run(project, 'echo x > src/a.py'), null)
-})
-
 test('the shell check before Node finds the folders in any layout of the file', () => {
   const project = repository()
   const layouts = [
@@ -214,7 +203,6 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
     [{ newTests: { command: '' } }, /newTests\.command must be a text/],
     [{ newTests: { seconds: '9' } }, /newTests\.seconds must be a number from 1 to 600/],
     [{ newTests: { seconds: 601 } }, /newTests\.seconds must be a number/],
-    [{ shellWrites: true }, /shellWrites must be one of judge, refuse, allow/],
     [[], /must be an object/],
     [{ folders: [] }, /at least one folder/],
     [{ folders: 'src' }, /at least one folder/],
@@ -235,9 +223,9 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
   assert.equal(write(project, join(folder(), 'a.md')), null)
 })
 
-test('the settings of 4.x are ignored', () => {
+test('the settings of earlier versions are ignored', () => {
   const project = repository()
-  configure(project, { commitCheck: { session: true, gitHook: false, testCommand: 'npm test' }, blockShellWrites: false, compareShellWrites: false })
+  configure(project, { commitCheck: { session: true, gitHook: false, testCommand: 'npm test' }, blockShellWrites: false, compareShellWrites: false, shellWrites: 'allow' })
   assert.match(run(project, 'echo x > src/a.py'), /Edit\/Write/)
   assert.equal(run(project, 'git commit -m x'), null)
   assert.match(run(project, 'git commit --no-verify -m x'), /without --no-verify/)

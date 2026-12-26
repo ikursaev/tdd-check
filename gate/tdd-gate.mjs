@@ -7,7 +7,7 @@
 // turn any failure of this script into a refusal.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { CONFIG, ConfigError, judgesShellWrites, isChecked } from '../hooks/config.js'
+import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
 import { checkoutsOf, hasOwnGate, holderOf, isInside, readConfig, realPath } from './project.mjs'
@@ -83,7 +83,7 @@ function isCovered(command, config) {
   const checkouts = checkoutsOf(project)
   const holder = holderOf(realPath(payload.cwd ?? project), checkouts)
   const isSeen = (checkout) => isCompared(checkout, payload.tool_use_id)
-  if (!judgesShellWrites(config) || !(holder === undefined ? checkouts.some(isSeen) : isSeen(holder))) return false
+  if (!config.judgeInBackground || !(holder === undefined ? checkouts.some(isSeen) : isSeen(holder))) return false
   return !leavesJobs(shellText(command))
 }
 

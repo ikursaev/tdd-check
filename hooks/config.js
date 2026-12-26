@@ -6,17 +6,14 @@ export const CONFIG = 'tdd.config.json'
 // A plain path below the top. The shell rules look for its last name as a word, so a name starts and ends as one.
 const FOLDER = /^\w(?:[\w.-]*\w)?(?:\/\w(?:[\w.-]*\w)?)*$/
 
-// Files that a shell command changes: judged like a write, refused by the command's text, or not checked.
-const SHELL_WRITES = ['judge', 'refuse', 'allow']
-// Settings of 4.x, which a worktree from then still needs. They change nothing any more.
-const GONE = ['commitCheck', 'blockShellWrites', 'compareShellWrites']
+// Settings of earlier versions, which a worktree from then still needs. They change nothing any more.
+const GONE = ['commitCheck', 'blockShellWrites', 'compareShellWrites', 'shellWrites']
 
 const DEFAULTS = {
   folders: ['src', 'tests'],
   model: 'opus',
   judgeInBackground: true,
   newTests: { run: true, command: 'pytest -q', seconds: 60 },
-  shellWrites: 'judge',
   skip: { files: ['**/*.md'], exclude: [] },
 }
 
@@ -62,13 +59,12 @@ export function parseConfig(text) {
   const config = filled(given, DEFAULTS, CONFIG)
   config.newTests = filled(config.newTests, DEFAULTS.newTests, 'newTests')
   config.skip = filled(config.skip, DEFAULTS.skip, 'skip')
-  const { folders, model, judgeInBackground, newTests, shellWrites, skip } = config
+  const { folders, model, judgeInBackground, newTests, skip } = config
   demand(isTexts(folders) && folders.length > 0, 'folders must be a list of at least one folder')
   const odd = folders.find((folder) => !FOLDER.test(folder))
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
   demand(isText(model), 'model must be a text')
   demand(isText(newTests.command), 'newTests.command must be a text')
-  demand(SHELL_WRITES.includes(shellWrites), `shellWrites must be one of ${SHELL_WRITES.join(', ')}`)
   const { seconds } = newTests
   demand(typeof seconds === 'number' && seconds >= 1 && seconds <= 600, 'newTests.seconds must be a number from 1 to 600')
   const switches = {
@@ -105,9 +101,6 @@ export const runsTests = (command) => command.includes('pytest')
 
 /** Whether pytest takes the file for a test file by its name. */
 export const isTestFile = (path) => /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/.test(path)
-
-/** Whether the mod finds what shell commands wrote by comparing the checked folders. It judges only in the background. */
-export const judgesShellWrites = ({ shellWrites, judgeInBackground }) => shellWrites === 'judge' && judgeInBackground
 
 /** Whether a shell command holds a git commit. */
 export const commits = (command) => /\bgit\b[^;&|\n]*\scommit\b/.test(command)
