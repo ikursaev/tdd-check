@@ -60,25 +60,3 @@ export const FORBIDDEN_COMMANDS = [
       'Change files under src/ and tests/ with the Edit/Write tools so TDD enforcement can check them; install, dd, rsync, tar -x, ln, curl and wget naming src or tests are refused.',
   },
 ]
-
-const isGitCommit = (command) => /\bgit\s+commit\b/.test(command)
-const isPytestRun = (command) => /\bpytest\b/.test(command) && !isGitCommit(command)
-const isMarkdownNoTestReads = (path) =>
-  path.endsWith('.md') &&
-  !/(?:^|\/)(?:src|tests)\//.test(path) &&
-  !/(?:^|\/)docs\/(?:spec|commands)\.md$/.test(path)
-const isClaudeSettings = (path) => /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/.test(path)
-const needsNoPytest = (path) => isMarkdownNoTestReads(path) || isClaudeSettings(path)
-
-function pytestCoversCodeWrites(history) {
-  const lastPytest = history.findLastIndex((event) => event.kind === 'command' && isPytestRun(event.command))
-  const writes = history.slice(lastPytest + 1).filter((event) => event.kind === 'write')
-  const sessionRanPytestOrWrote = lastPytest !== -1 || writes.length > 0
-  return sessionRanPytestOrWrote && writes.every((event) => needsNoPytest(event.path))
-}
-
-/** Why a commit must wait, or null. `history` resolves to the session's commands and writes, oldest first. */
-export async function commitRefusal(command, history) {
-  if (!isGitCommit(command) || pytestCoversCodeWrites(await history())) return null
-  return 'Run `uv run pytest` after the latest write outside the docs before committing.'
-}

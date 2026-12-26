@@ -152,7 +152,6 @@ const use = (name, input) =>
   JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name, input }] } })
 const TEXT = JSON.stringify({ type: 'user', message: { content: 'say "tool_use"' } })
 const PYTEST = use('Bash', { command: 'uv run pytest tests/test_a.py' })
-const EDIT = use('Edit', { file_path: '/p/src/a.py', old_string: 'a', new_string: 'b' })
 
 function transcript(path, lines) {
   mkdirSync(dirname(path), { recursive: true })
@@ -160,24 +159,82 @@ function transcript(path, lines) {
   return path
 }
 
-test('a commit needs pytest after the last write that is not documentation', () => {
+const wrote = (project, path) => use('Write', { file_path: join(project, path), content: 'x' })
+const configure = (project, config) => writeFileSync(join(project, 'tdd.config.json'), JSON.stringify(config))
+
+/** The gate's reason for refusing a commit after these transcript lines, or null. */
+const commit = (project, lines) =>
+  run(project, 'git commit -m x', { transcript_path: transcript(join(folder(), 't.jsonl'), lines) })
+
+test('a commit needs a test run after the last write that is not documentation', () => {
+  const project = repository()
+  assert.match(commit(project, [TEXT]), /Run the tests \(pytest\) in this session/)
+  assert.equal(commit(project, [wrote(project, 'src/a.py'), PYTEST, TEXT]), null)
+  assert.match(commit(project, [PYTEST, wrote(project, 'src/a.py')]), /after the last write to .*src\/a\.py/)
+  assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.toml'), wrote(project, 'a.md')]), null)
+  for (const path of ['a.md', 'docs/a.md', '.claude/skills/b/a.md']) {
+    assert.equal(commit(project, [wrote(project, path)]), null, path)
+  }
+  for (const path of ['src/a.md', 'web/src/.b/a.md', '.c/tests/a.md']) {
+    assert.notEqual(commit(project, [PYTEST, wrote(project, path)]), null, path)
+  }
+})
+
+test('a write outside the project needs no test run, one in its other worktree does', () => {
+  const project = repository()
+  const worktree = join(folder(), 'w')
+  git(project, 'worktree', 'add', '-q', worktree)
+  assert.equal(commit(project, [PYTEST, wrote(folder(), 'src/a.py')]), null)
+  assert.notEqual(commit(project, [PYTEST, wrote(worktree, 'src/a.py')]), null)
+  assert.equal(commit(project, [PYTEST, wrote(worktree, 'docs/a.md')]), null)
+})
+
+test('tdd.config.json sets the test command and the files that need no test run', () => {
+  const project = repository()
+  const files = ['**/*.md', '.claude/settings*.json']
+  configure(project, { testCommand: 'npm test', noTestsNeeded: { files, exclusions: ['docs/spec.md'] } })
+  const tests = use('Bash', { command: 'CI=1 npm  test -- a' })
+  for (const path of ['src/a.md', '.claude/settings.json', '.claude/settings.local.json', 'docs/b/spec.md']) {
+    assert.equal(commit(project, [tests, wrote(project, path)]), null, path)
+  }
+  for (const path of ['docs/spec.md', '.claude/settings/a.json', 'b/.claude/settings.json', 'a.mdx', 'xmd']) {
+    assert.match(commit(project, [tests, wrote(project, path)]), /npm test/, path)
+  }
+  assert.notEqual(commit(project, [PYTEST]), null)
+  assert.notEqual(commit(project, [use('Bash', { command: 'git commit -m "npm test"' })]), null)
+})
+
+test('a key left out of tdd.config.json keeps its default', () => {
+  const project = repository()
+  configure(project, { noTestsNeeded: { files: ['**/*.txt'] } })
+  assert.equal(commit(project, [PYTEST, wrote(project, 'a.txt')]), null)
+  assert.notEqual(commit(project, [PYTEST, wrote(project, 'src/a.txt')]), null)
+  assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.md')]), null)
+})
+
+test('a commit is refused while tdd.config.json is wrong', () => {
   const project = repository()
   const cases = [
-    [[TEXT], false],
-    [[EDIT, PYTEST, TEXT], true],
-    [[PYTEST, EDIT], false],
-    [[PYTEST, use('Write', { file_path: '/p/docs/a.md', content: 'x' })], true],
+    [{ notestsNeeded: {} }, /unknown key "notestsNeeded"/],
+    [{ noTestsNeeded: { exclude: [] } }, /unknown key "exclude"/],
+    [{ noTestsNeeded: { files: '**/*.md' } }, /files must be a list/],
+    [{ noTestsNeeded: null }, /noTestsNeeded must be an object/],
+    [{ testCommand: ' ' }, /testCommand must be a text/],
+    [[], /must be an object/],
   ]
-  for (const [lines, allowed] of cases) {
-    const transcript_path = transcript(join(folder(), 't.jsonl'), lines)
-    assert.equal(run(project, 'git commit -m x', { transcript_path }) === null, allowed)
+  for (const [config, reason] of cases) {
+    configure(project, config)
+    assert.match(commit(project, [PYTEST]), reason)
   }
+  writeFileSync(join(project, 'tdd.config.json'), '{')
+  assert.match(commit(project, [PYTEST]), /tdd\.config\.json can't be used/)
+  assert.equal(run(project, 'git status'), null)
 })
 
 test("a subagent's commit is judged by its own transcript", () => {
   const project = repository()
   const transcript_path = transcript(join(folder(), 't.jsonl'), [PYTEST])
-  transcript(join(dirname(transcript_path), 't/subagents/agent-a1.jsonl'), [EDIT])
+  transcript(join(dirname(transcript_path), 't/subagents/agent-a1.jsonl'), [wrote(project, 'src/a.py')])
   assert.equal(run(project, 'git commit -m x', { transcript_path }), null)
   assert.notEqual(run(project, 'git commit -m x', { transcript_path, agent_id: 'a1' }), null)
 })

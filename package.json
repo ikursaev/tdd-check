@@ -1,6 +1,6 @@
 {
   "name": "probity-claude-mod",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "description": "A Claude Code mod that runs Probity's TDD check of Python writes inside the session",
   "license": "MIT",

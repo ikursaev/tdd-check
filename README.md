@@ -23,7 +23,21 @@ Commit the copied folder and the settings. They are plain files, so every git wo
 2. Any other write goes to the model (Opus), which passes or refuses it. A failed call is tried once more.
 3. A write that can't be judged is refused, with the reason.
 
-**Shell commands** (`gate/tdd-rules.mjs`): one that would write into `src/` or `tests/` is refused, because the mod sees only Write and Edit. The rules read the command's text, so a command that merely quotes such a write is refused too. `git commit` is refused until pytest has run after the last write that isn't documentation. A command that starts with `cd <absolute folder> &&` out of the project isn't checked.
+**Shell commands** (`gate/tdd-rules.mjs`): one that would write into `src/` or `tests/` is refused, because the mod sees only Write and Edit. The rules read the command's text, so a command that merely quotes such a write is refused too. A command that starts with `cd <absolute folder> &&` out of the project isn't checked.
+
+**Commits** (`gate/commit.mjs`): `git commit` is refused until the tests have run after the last write that needs them. `tdd.config.json` at the top of the project sets which command runs the tests and which files need none:
+
+```json
+{
+  "testCommand": "pytest",
+  "noTestsNeeded": {
+    "files": ["**/*.md"],
+    "exclusions": ["**/src/**", "**/tests/**"]
+  }
+}
+```
+
+A write needs no test run when it matches `files` and none of `exclusions`. These are the defaults: a key that is left out, or a missing file, keeps them. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run. While the file is wrong (an unknown key, broken JSON), commits are refused with the reason.
 
 Any failure of the gate blocks the call. `disableAllHooks` turns everything off.
 

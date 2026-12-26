@@ -2,14 +2,15 @@
 // PreToolUse hook (Bash, Write, Edit, NotebookEdit): the TDD gate of a Claude Code session.
 //
 // A write to a guarded file needs the marker that the mod (../hooks/register.js) leaves for each call it passed.
-// No marker means the mod didn't run, and the write is refused. Shell commands are held to tdd-rules.mjs. It
-// starts no model and reads no config. The entries in settings.json (../install.mjs) turn any failure of this
+// No marker means the mod didn't run, and the write is refused. Shell commands are held to tdd-rules.mjs
+// and commit.mjs. It starts no model. The entries in settings.json (../install.mjs) turn any failure of this
 // script into a refusal.
-import { execFileSync } from 'node:child_process'
-import { createReadStream, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { commitRefusal, FORBIDDEN_COMMANDS } from './tdd-rules.mjs'
+import { commitRefusal } from './commit.mjs'
+import { checkoutsOf, holderOf, isInside, realPath } from './project.mjs'
+import { FORBIDDEN_COMMANDS } from './tdd-rules.mjs'
 
 const NOT_LOADED =
   'the tdd-check mod did not run for this write, so nothing checked it. Changing the write does not help. Stop and ' +
@@ -20,25 +21,6 @@ const DAY = 24 * 60 * 60 * 1000
 
 const payload = JSON.parse(readFileSync(0, 'utf8'))
 const project = process.env.CLAUDE_PROJECT_DIR || payload.cwd
-
-/** The real path of a file that may not exist yet. */
-function realPath(path) {
-  if (existsSync(path)) return realpathSync(path)
-  const parent = dirname(path)
-  return parent === path ? path : join(realPath(parent), basename(path))
-}
-
-const isInside = (path, folder) => path === folder || path.startsWith(folder + sep)
-
-const isInGit = (folder) =>
-  existsSync(join(folder, '.git')) || (dirname(folder) !== folder && isInGit(dirname(folder)))
-
-/** This project's checkouts, the main one first. */
-function checkouts() {
-  if (!isInGit(realPath(project))) return [realPath(project)]
-  const list = execFileSync('git', ['-C', project, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
-  return list.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [realPath(line.slice(9))] : []))
-}
 
 /** Removes markers whose write something else stopped after the mod passed it. */
 function dropOldMarkers(folder) {
@@ -53,10 +35,7 @@ function dropOldMarkers(folder) {
 function writeRefusal(path) {
   const file = realPath(path)
   if (!/src|tests/i.test(file)) return null
-  // A worktree under build/wt/ lies inside the main checkout: the longest one holds the file.
-  const [checkout] = checkouts()
-    .filter((folder) => isInside(file, folder))
-    .sort((a, b) => b.length - a.length)
+  const checkout = holderOf(file, checkoutsOf(project))
   if (checkout === undefined || !/^(?:src|tests)[/\\]/i.test(relative(checkout, file))) return null
   const id = payload.tool_use_id
   if (!/^[A-Za-z0-9_-]+$/.test(id ?? '')) return NOT_LOADED
@@ -78,7 +57,7 @@ function leadingFolder(command) {
 function runsElsewhere(command) {
   const folder = leadingFolder(command)
   if (folder === undefined) return false
-  const folders = checkouts()
+  const folders = checkoutsOf(project)
   return !command.includes(basename(folders[0])) && !folders.some((checkout) => isInside(realPath(folder), checkout))
 }
 
@@ -108,7 +87,7 @@ async function history() {
 async function commandRefusal(command) {
   if (typeof command !== 'string') throw new Error('tdd-gate: the Bash call has no command')
   const broken = FORBIDDEN_COMMANDS.find(({ match }) => match.test(command))
-  const reason = broken?.reason ?? (await commitRefusal(command, history))
+  const reason = broken?.reason ?? (await commitRefusal(command, history, project))
   return reason === null || runsElsewhere(command) ? null : reason
 }
 
