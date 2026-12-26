@@ -7,15 +7,27 @@ It has two parts:
 - **The gate** (`gate/`), a command hook, refuses a write the mod did not pass. Claude Code skips a mod that fails to load and carries on, and it has no setting that makes a mod required.
 
 ## Install
-You need Node 22 or newer and bash.
+You need Node 22 or newer and bash. In Claude Code:
 
-    node install.mjs <project>
+    /plugin marketplace add ikursaev/tdd-check
+    /plugin install tdd-check@tdd-check
+    /reload-plugins
 
-It copies both parts into `<project>/.claude/skills/tdd-check`, shows the two entries the gate needs in `<project>/.claude/settings.json` and asks before it adds them. Run it again to update. Then start a new Claude Code session in the project, or run `/reload-plugins`. Claude Code loads the mod only in a folder you have trusted.
+Then, once in each project:
+
+    /tdd-check:setup
+
+The plugin alone checks your writes in every project, but nothing notices when it doesn't load. The setup makes it binding: it copies the mod and the gate into the project's `.claude/skills/tdd-check` and adds the gate's two entries to `.claude/settings.json`. Commit both, and run `/reload-plugins` or start a new session. The check then works for everyone who opens the project, without the plugin too. Claude Code loads the mod only in a folder you have trusted.
+
+To update, run `/plugin marketplace update tdd-check`, `/plugin update tdd-check@tdd-check` and `/reload-plugins`, then the setup again in each project.
+
+Without the plugin, `node install.mjs <project>` in a clone of this repository does the same as the setup and asks before it changes the settings.
+
+When a project has the copy and you have the plugin, Claude Code loads the plugin only. `/plugin` then lists the copy as not loaded, which is harmless.
 
 The gate's entries belong in the project's settings, not in the plugin: a plugin that doesn't load would take its own gate along.
 
-Commit the copied folder and the settings. They are plain files, so every git worktree has them too. Don't edit the copy: the installer prints a digest of its files, which a check of yours can pin.
+The copy is plain files, so every git worktree has it too. Don't edit the copy: the installer prints a digest of its files, which a check of yours can pin.
 
 ## What it checks
 **Writes** (Write and Edit) to files in the checked folders (`src/` and `tests/` unless you name others), at the top of the project or of any of its git worktrees:

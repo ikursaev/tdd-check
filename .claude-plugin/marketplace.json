@@ -1,0 +1,12 @@
+{
+  "name": "tdd-check",
+  "description": "Test-driven development for Claude Code",
+  "owner": { "name": "ikursaev" },
+  "plugins": [
+    {
+      "name": "tdd-check",
+      "source": "./",
+      "description": "Checks Claude's writes for test-driven development. Run /tdd-check:setup in a project to enforce it there."
+    }
+  ]
+}

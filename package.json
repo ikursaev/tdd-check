@@ -1,6 +1,6 @@
 {
   "name": "tdd-check",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "private": true,
   "description": "Test-driven development for Claude Code: a mod that checks each write, and a gate that enforces it",
   "license": "MIT",
@@ -16,7 +16,7 @@
   ],
   "scripts": {
     "rules": "node make-rules.mjs",
-    "test": "node make-rules.mjs --check && node --test test/*.test.mjs && claude plugin test ."
+    "test": "node make-rules.mjs --check && node --test test/*.test.mjs && claude plugin validate . && claude plugin test ."
   },
   "devDependencies": {
     "@nizos/probity": "file:vendor/nizos-probity-1.10.1-system-cli.8.tgz"
