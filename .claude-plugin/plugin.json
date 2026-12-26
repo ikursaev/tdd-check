@@ -1,5 +1,5 @@
 {
   "name": "tdd-check",
-  "version": "4.2.0",
-  "description": "Checks Claude's writes for test-driven development; a gate in the project refuses writes it didn't pass"
+  "version": "5.0.0",
+  "description": "Checks what Claude writes and commits for test-driven development."
 }

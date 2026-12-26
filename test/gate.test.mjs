@@ -1,40 +1,27 @@
-// The gate, run as the settings entries that install.mjs writes run it.
+// The gate, run as the plugin's hooks run it.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { runHook, startSession } from './plugin.mjs'
 
-const INSTALL = join(import.meta.dirname, '../install.mjs')
 const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'tdd-gate-')))
 const git = (cwd, ...args) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, stdio: 'ignore' })
 
-function installed() {
-  const project = folder()
-  execFileSync('node', [INSTALL, project, '--yes'])
-  return project
-}
-
 function repository() {
-  const project = installed()
+  const project = folder()
   git(project, 'init', '-q')
   git(project, 'commit', '-q', '--allow-empty', '-m', 'base')
   return project
 }
 
-function start(project, input, tool = 'Bash') {
-  const { hooks } = JSON.parse(readFileSync(join(project, '.claude/settings.json'), 'utf8'))
-  const entry = hooks.PreToolUse.find(({ matcher }) => matcher.split('|').includes(tool))
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: project }
-  return spawnSync('bash', ['-c', entry.hooks[0].command], { input, env, cwd: project, encoding: 'utf8' })
-}
-
 /** The gate's reason for refusing the call, or null. */
 function refusal(project, tool, tool_input, more = {}) {
   const payload = { tool_name: tool, tool_input, cwd: project, tool_use_id: 'toolu_1', ...more }
-  const { status, stdout, stderr } = start(project, JSON.stringify(payload), tool)
+  const { status, stdout, stderr } = runHook('PreToolUse', project, payload, { tool })
   assert.equal(status, 0, stderr)
   if (stdout === '') return null
   const decision = JSON.parse(stdout).hookSpecificOutput
@@ -113,7 +100,7 @@ test('a worktree of the project uses its own markers', () => {
 })
 
 test('a project without git is guarded too', () => {
-  const project = installed()
+  const project = folder()
   const path = join(project, 'src/a.py')
   assert.notEqual(write(project, path), null)
   leaveMarker(project, path)
@@ -319,11 +306,11 @@ test('commitCheck.session: false lets a commit through', () => {
 function withGitHook() {
   const project = repository()
   configure(project, { commitCheck: { gitHook: true } })
-  writeFileSync(join(project, '.git/hooks/pre-commit'), 'exec node gate/commit-check.mjs')
+  startSession(project)
   return project
 }
 
-test('commitCheck.gitHook wants the git hook there and never skipped', () => {
+test('with commitCheck.gitHook no command may skip the hook', () => {
   const project = withGitHook()
   for (const command of ['git commit -m x', 'git commit --amend --no-edit', 'git log -n 3 && git commit -qam "x"']) {
     assert.equal(run(project, command), null, command)
@@ -337,16 +324,45 @@ test('commitCheck.gitHook wants the git hook there and never skipped', () => {
     'git config core.hooksPath /tmp',
     'git config core.hooksPath "$X"',
     'git config --unset core.hooksPath',
+    'git -c hook.tdd-check.enabled=false commit -m x',
+    'git config hook.tdd-check.command true',
+    'git config --remove-section hook.tdd-check',
     'bash -c "git commit --no-verify -m x"',
     'bash <<EOF\ngit commit -n -m x\nEOF',
     'echo "$(git commit -n -m x)"',
   ]
   for (const command of skipping) assert.match(run(project, command), /without --no-verify/, command)
-  writeFileSync(join(project, '.git/hooks/pre-commit'), 'exec pre-commit')
-  assert.match(run(project, 'git commit -m x'), /git hook .* is missing/)
-  assert.equal(run(project, 'git status && git log -n 3'), null)
-  writeFileSync(join(project, '.pre-commit-config.yaml'), 'entry: node gate/commit-check.mjs')
-  assert.equal(run(project, 'git commit -m x'), null)
+})
+
+test('where git does not run the hook, a commit is held to the session', () => {
+  const project = repository()
+  configure(project, { commitCheck: { gitHook: true } })
+  assert.match(commit(project, [PYTEST, wrote(project, 'src/a.py')]), /Run the tests/)
+  assert.equal(commit(project, [wrote(project, 'src/a.py'), PYTEST]), null)
+})
+
+test('the gate stands aside where the project starts one of its own', () => {
+  const project = repository()
+  const path = join(project, 'src/a.py')
+  leaveMarker(project, path)
+  put(join(project, '.claude/settings.json'), { hooks: { PreToolUse: ['bash .claude/skills/tdd-check/gate/tdd-gate.sh'] } })
+  for (let i = 0; i < 2; i += 1) assert.equal(write(project, path), null)
+  assert.equal(existsSync(join(project, '.tdd/passed/toolu_1')), true)
+  assert.equal(run(project, 'echo x > src/a.py'), null)
+})
+
+test('without the plugin nothing is refused, and with a gate that fails everything is', () => {
+  const project = repository()
+  const plugin = folder()
+  mkdirSync(join(plugin, 'hooks'))
+  writeFileSync(join(plugin, 'hooks/hooks.json'), readFileSync(join(import.meta.dirname, '../hooks/hooks.json')))
+  const said = (event, tool) => runHook(event, project, { tool_name: tool, tool_input: { command: 'ls' } }, { tool, plugin })
+  for (const [event, tool] of [['SessionStart'], ['PreToolUse', 'Bash'], ['PreToolUse', 'Write'], ['Stop'], ['SubagentStop']]) {
+    assert.deepEqual([said(event, tool).status, said(event, tool).stdout], [0, ''], `${event} ${tool}`)
+  }
+  mkdirSync(join(plugin, 'gate'))
+  for (const name of ['tdd-gate.sh', 'tdd-gate.mjs']) writeFileSync(join(plugin, 'gate', name), 'exit(')
+  for (const tool of ['Bash', 'Write']) assert.equal(said('PreToolUse', tool).status, 2)
 })
 
 test('text that only names a commit or its options is no commit', () => {
@@ -357,9 +373,9 @@ test('text that only names a commit or its options is no commit', () => {
     'git commit -m x # not --no-verify',
     'git config core.hooksPath',
     'git config --get core.hooksPath 2>/dev/null; ls',
+    'git config hook.tdd-check.command',
   ]
   for (const command of commands) assert.equal(run(project, command), null, command)
-  writeFileSync(join(project, '.git/hooks/pre-commit'), '')
   for (const command of ['python3 build/a.py "git commit -m x"', "cat > build/a.sh <<'EOF'\ngit commit -m x\nEOF"]) {
     assert.equal(run(project, command), null, command)
   }
@@ -383,14 +399,12 @@ test('the gate asks for the verdicts in a worktree whose copy of the hook does n
     put(join(checkout, '.tdd/refused/src/a.py.json'), { entries })
   }
   const check = join(worktree, '.claude/skills/tdd-check/gate/commit-check.mjs')
-  for (const old of [null, '// 4.0.2: only the test runs\n']) {
-    if (old !== null) put(check, old)
-    for (const command of [`cd ${worktree} && git commit -m x`, 'git -C "$W" commit -m x']) {
-      assert.match(run(project, command, { session_id: 's1' }), /undo or correct[^]*no failing test$/, command)
-    }
-    assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
+  put(check, '// 4.0.2: only the test runs\n')
+  for (const command of [`cd ${worktree} && git commit -m x`, 'git -C "$W" commit -m x']) {
+    assert.match(run(project, command, { session_id: 's1' }), /undo or correct[^]*no failing test$/, command)
   }
-  put(check, readFileSync(join(project, '.claude/skills/tdd-check/gate/commit-check.mjs'), 'utf8'))
+  assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
+  put(check, "import './verdicts.mjs'\n")
   assert.equal(run(project, `cd ${worktree} && git commit -m x`, { session_id: 's1' }), null)
 })
 
@@ -476,10 +490,8 @@ test('a write that nobody judges holds commits back without a wait, unless it ne
 })
 
 function stop(project, more = {}) {
-  const { hooks } = JSON.parse(readFileSync(join(project, '.claude/settings.json'), 'utf8'))
-  const input = JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false, cwd: project, ...more })
-  const env = { ...process.env, CLAUDE_PROJECT_DIR: project }
-  const { status, stderr } = spawnSync('bash', ['-c', hooks.Stop[0].hooks[0].command], { input, env, cwd: project, encoding: 'utf8' })
+  const payload = { hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false, cwd: project, ...more }
+  const { status, stderr } = runHook('Stop', project, payload)
   return [status, stderr]
 }
 
@@ -500,8 +512,6 @@ test('a write without a verdict or a failure lets the turn end', () => {
   const project = withRecord('refused')
   writeFileSync(join(project, 'tdd.config.json'), '{')
   assert.notEqual(stop(project)[0], 2)
-  execFileSync('rm', ['-r', join(project, '.claude/skills/tdd-check')])
-  assert.notEqual(stop(project)[0], 2)
 })
 
 test("a subagent's commit is judged by its own transcript", () => {
@@ -516,9 +526,7 @@ test('a failure of the gate blocks the call', () => {
   const project = repository()
   for (const tool of ['Bash', 'Write']) {
     for (const payload of ['', 'not json: src', '{"tool_name": "Bash", "tool_input": {}, "cwd": "/src"}']) {
-      assert.equal(start(project, payload, tool).status, 2, `${tool} ${payload}`)
+      assert.equal(runHook('PreToolUse', project, payload, { tool }).status, 2, `${tool} ${payload}`)
     }
   }
-  execFileSync('rm', ['-r', join(project, '.claude/skills/tdd-check')])
-  assert.equal(start(project, '{}').status, 2)
 })

@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { JUDGE_LIFE } from '../hooks/records.js'
 import { commandsIn, isComparing } from './compared.mjs'
 
-// Less than the hooks' own time in settings.json (../install.mjs).
+// Less than the hooks' own time in ../hooks/hooks.json.
 const WAIT = 60_000
 const STEP = 50
 

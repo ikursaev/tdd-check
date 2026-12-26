@@ -1,0 +1,2 @@
+[pytest11]
+tdd_record = tdd_record

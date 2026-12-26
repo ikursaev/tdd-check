@@ -150,7 +150,11 @@ const ONE = 'def test_one():\n    assert False\n'
 test('a new test is run after the write, and its result goes to the agent and the judge', async ($, on) => {
   const seen = session(on, () => PASS, { newTests: { command: 'uv run pytest' } })
   const result = await $.tool.call(write(TEST, ONE))
-  expect(seen.commands).toEqual([['bash', '-c', 'uv run pytest "$@"', 'tdd-check', TEST, '-k', 'test_one']])
+  const [[shell, option, script, ...rest]] = seen.commands
+  expect([shell, option, ...rest]).toEqual(['bash', '-c', 'tdd-check', TEST, '-k', 'test_one'])
+  expect(script).toContain('git config tdd-check.recorder')
+  expect(script.endsWith('\nuv run pytest "$@"')).toBe(true)
+  expect(seen.commands.length).toBe(1)
   expect(result.context).toEqual(['TDD check ran test_one (exit 1):\n1 failed'])
   const [id] = Object.keys(records(seen, 'passed'))
   seen.messages = [

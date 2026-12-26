@@ -5,6 +5,10 @@
 payload=$(cat) # not $(</dev/stdin), which can't open a socket
 [[ -n $payload ]] || exit 2
 
+# A copy of the check from before 5.0 has its own gate (hasOwnGate in project.mjs).
+settings=$CLAUDE_PROJECT_DIR/.claude/settings.json
+[[ ! -e $settings || $(<"$settings") != *skills/tdd-check/gate/* ]] || exit 0
+
 # The names in the project's `folders`, joined by |. Fails when only Node can read them.
 folder_names() {
   local config=$CLAUDE_PROJECT_DIR/tdd.config.json text list names
@@ -29,6 +33,6 @@ folder_names() {
 # Matching a large payload is slower than starting Node.
 if ((${#payload} < 10000)) && names=$(folder_names); then
   shopt -s nocasematch
-  [[ $payload =~ $names|patch|apply|commit|hookspath|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
+  [[ $payload =~ $names|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
 fi
 node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" <<<"$payload" || exit 2

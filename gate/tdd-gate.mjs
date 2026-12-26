@@ -3,15 +3,15 @@
 //
 // A write to a guarded file needs the marker that the mod (../hooks/register.js) leaves for each call it passed.
 // No marker means the mod didn't run, and the write is refused. Shell commands are held to commit.mjs, and to
-// tdd-rules.mjs where the mod doesn't compare what they write. It starts no model. The entries in settings.json (../install.mjs) turn any failure of this
-// script into a refusal.
+// tdd-rules.mjs where the mod doesn't compare what they write. It starts no model. The entries in ../hooks/hooks.json turn any failure of this script
+// into a refusal.
 import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { CONFIG, ConfigError, commits, comparesShellWrites, isChecked } from '../hooks/config.js'
 import { commitRefusal, hookKnowsWrites } from './commit.mjs'
 import { isCompared } from './compared.mjs'
-import { checkoutsOf, holderOf, isInside, readConfig, realPath } from './project.mjs'
+import { checkoutsOf, hasOwnGate, holderOf, isInside, readConfig, realPath } from './project.mjs'
 import { leavesJobs, shellText } from './shell-text.mjs'
 import { forbiddenCommands } from './tdd-rules.mjs'
 
@@ -126,10 +126,13 @@ async function commandRefusal(command) {
 }
 
 const { command, file_path, notebook_path } = payload.tool_input
-const reason =
-  payload.tool_name === 'Bash'
-    ? await commandRefusal(command)
-    : await reasonOf(() => writeRefusal(resolve(payload.cwd ?? project, file_path ?? notebook_path)))
+
+function refusalOf() {
+  if (payload.tool_name === 'Bash') return commandRefusal(command)
+  return hasOwnGate(project) ? null : reasonOf(() => writeRefusal(resolve(payload.cwd ?? project, file_path ?? notebook_path)))
+}
+
+const reason = await refusalOf()
 if (reason !== null) {
   const decision = { permissionDecision: 'deny', permissionDecisionReason: `TDD check: ${reason}` }
   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }))

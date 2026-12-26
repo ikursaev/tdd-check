@@ -1,13 +1,12 @@
-// The rules for a command that holds a `git commit` (commitCheck in tdd.config.json). `gitHook`: the git hook
-// (commit-check.mjs) must be there and must not be skipped. It checks the rest, so nothing else is asked of Claude,
-// except in a worktree whose copy of the hook is from before 4.1 and leaves the verdicts out.
-// Without it, this file reads the command: `session` wants a test run after the last write that needs one, and with
-// judgeInBackground the commit waits for the verdicts, and until the refused writes are undone or corrected.
-import { execFileSync } from 'node:child_process'
+// The rules for a command that holds a `git commit` (commitCheck in tdd.config.json). With `gitHook`, git runs
+// commit-check.mjs, which checks the rest: here the hook must only not be skipped. Without it, or where git is too old
+// for it, this file reads the command: `session` wants a test run after the last write that needs one, and with
+// judgeInBackground the commit waits for the verdicts, and until the refused writes are undone or corrected. The latter
+// also holds for a worktree whose copy of the hook is from before 4.1 and leaves the verdicts out.
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { commits, escaped, isSkipped } from '../hooks/config.js'
-import { checkoutsOf, holderOf, realPath } from './project.mjs'
+import { checkoutsOf, hasGitHook, holderOf, ownCommitCheck, realPath } from './project.mjs'
 import { shellText } from './shell-text.mjs'
 import { heldBack, verdictsIn } from './verdicts.mjs'
 
@@ -39,25 +38,9 @@ async function sessionRefusal(history, project, config) {
   return `Run the tests (${testCommand}) ${since} before committing.`
 }
 
-// Also `git -C <folder> commit`. Reading core.hooksPath is no way around the hook, setting it is.
+// Also `git -C <folder> commit`. Reading the settings of hooks is no way around them, changing them is.
 const SKIPS_HOOKS =
-  /\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s(?:--no-verify|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)|core\.hookspath(?:=|[ \t]+[^\s;&|<>)\d])|--unset(?:-all)?[ \t]+core\.hookspath/i
-
-function hasGitHook(project) {
-  const args = ['-C', project, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-commit']
-  const hook = execFileSync('git', args, { encoding: 'utf8' }).trim()
-  if (!existsSync(hook)) return false
-  const text = readFileSync(hook, 'utf8')
-  const config = join(project, '.pre-commit-config.yaml')
-  const listed = text.includes('pre-commit') && existsSync(config) ? readFileSync(config, 'utf8') : ''
-  return `${text}${listed}`.includes('commit-check.mjs')
-}
-
-function gitHookRefusal(command, project) {
-  if (SKIPS_HOOKS.test(command)) return 'Commit without --no-verify, -n or core.hooksPath: a git hook checks the tests.'
-  if (!isGitCommit(command) || hasGitHook(project)) return null
-  return 'The git hook that checks the tests is missing. Run `pre-commit install` when the project uses pre-commit, or ask the user to run /tdd-check:setup.'
-}
+  /\bgit\b[^;&|\n]*\bcommit\b[^;&|\n]*\s(?:--no-verify|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)|(?:core\.hookspath|\bgit\b[^;&|\n]*\shook\.[\w-]+\.\w+)(?:=|[ \t]+[^\s;&|<>)\d])|--(?:unset(?:-all)?|remove-section|rename-section)[ \t]+(?:core\.hookspath|hook\.)/i
 
 const WORD = `'([^']*)'|"([^"$\`\\\\]*)"|([^\\s'"$\`\\\\;&|()<>*?~]+)(?=[\\s;&|)]|$)`
 const literal = (pattern, text) => new RegExp(`${pattern}\\s+(?:${WORD})`).exec(text)?.slice(1).find((word) => word !== undefined)
@@ -78,10 +61,10 @@ function commitFolders(command, cwd) {
   return folders
 }
 
-/** Whether the git hook of a checkout uses a file of the check. Git runs the copy that the checkout holds. */
+/** Whether the commit check of a checkout uses a file. One with a copy from before 5.0 runs that. */
 function hookUses(checkout, name) {
-  const check = join(checkout, '.claude/skills/tdd-check/gate/commit-check.mjs')
-  return existsSync(check) && readFileSync(check, 'utf8').includes(name)
+  const check = ownCommitCheck(checkout)
+  return !existsSync(check) || readFileSync(check, 'utf8').includes(name)
 }
 
 /** The checkouts the command commits in, or null when its text doesn't tell. */
@@ -92,7 +75,7 @@ const commitCheckouts = (command, checkouts, cwd) =>
 export function hookKnowsWrites(command, project, config, { cwd }) {
   const checkouts = checkoutsOf(project)
   const held = commitCheckouts(command, checkouts, cwd) ?? checkouts
-  return config.commitCheck.gitHook && held.every((checkout) => hookUses(checkout, 'compared.mjs'))
+  return config.commitCheck.gitHook && hasGitHook(project) && held.every((checkout) => hookUses(checkout, 'compared.mjs'))
 }
 
 /** Why the verdicts on earlier writes hold a commit back, or null. `isAsked` picks the checkouts that count. */
@@ -107,19 +90,20 @@ async function verdictRefusal(command, project, { cwd, session }, isAsked) {
 /**
  * Why a command must wait, or null when it commits nothing or may commit. `config` holds the project's settings, and
  * `history` resolves to the session's commands and writes, oldest first. A write outside the project needs no tests.
- * `call` tells where Claude's command runs: { cwd, session }. Probity gives none: its agents keep the session rule
- * beside the git hook, their command counts with the text it only quotes, and they are asked for no verdicts.
+ * `call` tells where the command runs: { cwd, session }.
  */
 export async function commitRefusal(command, history, project, config, call) {
   const { commitCheck } = config
-  const text = call ? shellText(command) : command
-  const refusal = commitCheck.gitHook ? gitHookRefusal(text, project) : null
-  if (refusal !== null) return refusal
-  const isHooked = commitCheck.gitHook && call !== undefined
+  const text = shellText(command)
+  if (commitCheck.gitHook && SKIPS_HOOKS.test(text)) {
+    return 'Commit without --no-verify, -n or a change to the settings of git hooks: one of them checks the commit.'
+  }
+  if (!commits(text)) return null
+  const isHooked = commitCheck.gitHook && hasGitHook(project)
   if (commitCheck.session && !isHooked && isGitCommit(text)) {
     const untested = await sessionRefusal(history, project, config)
     if (untested !== null) return untested
   }
-  if (!config.judgeInBackground || !call || !commits(text)) return null
+  if (!config.judgeInBackground) return null
   return verdictRefusal(command, project, call, (checkout) => !isHooked || !hookUses(checkout, 'verdicts.mjs'))
 }

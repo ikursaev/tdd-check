@@ -1,17 +1,19 @@
-// The git hook in real repositories: real commits, and records from real pytest runs.
+// The git hook in real repositories: registered by a session's start, with real commits and records of real pytest runs.
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { PLUGIN, startSession } from './plugin.mjs'
 
-const INSTALL = join(import.meta.dirname, '../install.mjs')
 const PASSING = 'def test_a():\n    assert True\n'
 const FAILING = 'def test_a():\n    assert False\n'
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
-const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }
-for (const name of Object.keys(env)) if (/^(GIT_|PRE_COMMIT$|PYTEST_)/.test(name)) delete env[name]
+const outside = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }
+for (const name of Object.keys(outside)) if (/^(GIT_|PRE_COMMIT$|PYTEST_|PYTHONPATH$|TDD_)/.test(name)) delete outside[name]
+// Of a session's commands, once a project has started one.
+let env = outside
 
 const git = (cwd, ...args) => spawnSync('git', [...GIT, ...args], { cwd, env, encoding: 'utf8' })
 const PYTEST = ['run', '-q', '--no-project', '--with', 'pytest', '--with', 'pytest-xdist', 'pytest', '-q']
@@ -28,7 +30,8 @@ function put(project, files) {
 function repository(project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))) {
   mkdirSync(project, { recursive: true })
   git(project, 'init', '-q', '-b', 'main')
-  execFileSync('node', [INSTALL, project, '--yes', '--git-hook'], { env })
+  put(project, { 'tdd.config.json': '{"commitCheck": {"gitHook": true}}' })
+  env = startSession(project, outside).env
   put(project, { 'src/a.py': 'A = 1\n', 'tests/test_a.py': PASSING, 'tests/test_b.py': PASSING })
   git(project, 'add', '-A')
   assert.equal(git(project, 'commit', '-q', '--no-verify', '-m', 'base').status, 0)
@@ -111,15 +114,6 @@ test('a file named like a test file that holds no test needs no run', () => {
   }
 })
 
-test('the installer adds no conftest.py when another one loads the recorder', () => {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))
-  git(project, 'init', '-q')
-  put(project, { 'tests/conftest.py': 'pytest_plugins = ["tdd_record"]\n' })
-  const said = execFileSync('node', [INSTALL, project, '--yes', '--git-hook'], { env, encoding: 'utf8' })
-  assert.equal(existsSync(join(project, 'conftest.py')), false)
-  assert.match(said, /The git hook is set up\./)
-})
-
 test('a test file that changes during its run is not recorded', () => {
   const project = repository()
   put(project, { 'tests/test_a.py': 'import pathlib\n\n\ndef test_a():\n    pathlib.Path(__file__).open("a").write("# x\\n")\n' })
@@ -173,16 +167,76 @@ test('a run leaves no record when it collects only, runs in a hook or is outside
   assert.equal(existsSync(join(project, '.tdd')), false)
 })
 
-test('the installer never changes a file that has its own content', () => {
+test('a commit that no session of Claude makes needs no run, and none does without the plugin', () => {
+  const project = repository()
+  put(project, { 'tests/test_a.py': FAILING })
+  assert.match(commit(project), /no run is recorded/)
+  const { status, stderr } = spawnSync('git', [...GIT, 'commit', '-qm', 'x'], { cwd: project, env: outside, encoding: 'utf8' })
+  assert.equal(status, 0, stderr)
+  put(project, { 'tests/test_a.py': PASSING })
+  git(project, 'config', 'hook.tdd-check.command', git(project, 'config', 'hook.tdd-check.command').stdout.trim().replaceAll(PLUGIN, '/gone'))
+  assert.equal(commit(project), null)
+})
+
+test('the hooks and files of the project stay as they are', () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "tdd-it's-")))
+  git(project, 'init', '-q')
+  put(project, { 'tdd.config.json': '{"commitCheck": {"gitHook": true}}', 'src/a.py': 'A = 1\n' })
+  writeFileSync(join(project, '.git/hooks/pre-commit'), '#!/bin/sh\ntouch .git/own-hook-ran\n', { mode: 0o755 })
+  env = startSession(project, outside).env
+  startSession(project, outside)
+  assert.equal(git(project, 'config', '--get-all', 'hook.tdd-check.command').stdout.split('\n').length, 2)
+  assert.equal(git(project, 'status', '--porcelain').stdout, '?? src/\n?? tdd.config.json\n')
+  assert.equal(commit(project), null)
+  assert.equal(existsSync(join(project, '.git/own-hook-ran')), true)
+})
+
+test('nothing is set up without gitHook, outside git, or beside a gate of the project', () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))
+  const on = '{"commitCheck": {"gitHook": true}}'
+  const registered = () => git(project, 'config', 'hook.tdd-check.command').stdout
+  put(project, { 'tdd.config.json': on })
+  assert.equal(startSession(project, outside).env.TDD_CHECK_RECORDS, undefined)
+  git(project, 'init', '-q')
+  for (const files of [{ 'tdd.config.json': '{}' }, { 'tdd.config.json': '{' }, { 'tdd.config.json': on, '.claude/settings.json': '"x/skills/tdd-check/gate/tdd-gate.sh"' }]) {
+    put(project, files)
+    assert.equal(startSession(project, outside).env.TDD_CHECK_RECORDS, undefined)
+    assert.equal(registered(), '')
+  }
+})
+
+test('the newest of several copies of the plugin is registered', () => {
+  const project = repository()
+  const copy = (version) => {
+    const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-plugin-')))
+    for (const name of ['gate', 'hooks', 'record', 'package.json']) cpSync(join(PLUGIN, name), join(plugin, name), { recursive: true })
+    put(plugin, { '.claude-plugin/plugin.json': JSON.stringify({ version }) })
+    return plugin
+  }
+  const registered = () => git(project, 'config', 'hook.tdd-check.command').stdout
+  const [old, newer] = [copy('4.10.0'), copy('99.0.0')]
+  startSession(project, outside, old)
+  assert.equal(registered().includes(PLUGIN), true)
+  startSession(project, outside, newer)
+  startSession(project, outside)
+  assert.equal(registered().includes(newer), true)
+  put(newer, { '.orphaned_at': '' })
+  startSession(project, outside)
+  assert.equal(registered().includes(PLUGIN), true)
+})
+
+test('a git without such hooks is told to the user', () => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))
   git(project, 'init', '-q')
-  const own = { 'conftest.py': 'X = 1\n', '.pre-commit-config.yaml': 'repos: []\n', 'tdd.config.json': '{"model": "sonnet"}' }
-  put(project, own)
-  const { status, stdout } = spawnSync('node', [INSTALL, project, '--yes', '--git-hook'], { env, encoding: 'utf8' })
-  assert.equal(status, 0)
-  for (const part of ['pytest_plugins', 'commit-check.mjs', 'pre-commit install']) assert.ok(stdout.includes(part), part)
-  for (const name of ['conftest.py', '.pre-commit-config.yaml']) assert.equal(readFileSync(join(project, name), 'utf8'), own[name])
-  const settings = JSON.parse(readFileSync(join(project, 'tdd.config.json'), 'utf8'))
-  assert.deepEqual(settings, { model: 'sonnet', commitCheck: { gitHook: true } })
-  assert.equal(existsSync(join(project, '.git/hooks/pre-commit')), false)
+  put(project, { 'tdd.config.json': '{"commitCheck": {"gitHook": true}}', 'bin/git': `#!/bin/bash\n[[ " $* " != *" hook list "* ]] || exit 129\nexec ${spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()} "$@"\n` })
+  spawnSync('chmod', ['+x', join(project, 'bin/git')])
+  const { env: got, said } = startSession(project, { ...outside, PATH: `${join(project, 'bin')}:${outside.PATH}` })
+  assert.match(JSON.parse(said).systemMessage, /git version .* runs no hooks from its settings/)
+  assert.equal(got.TDD_CHECK_RECORDS, undefined)
+})
+
+test('a checkout with its own copy of the check is left to it', () => {
+  const project = repository()
+  put(project, { 'tests/test_a.py': FAILING, '.claude/skills/tdd-check/gate/commit-check.mjs': '' })
+  assert.equal(commit(project), null)
 })

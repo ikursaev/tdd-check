@@ -1,12 +1,13 @@
 // The comparison of shell commands (../hooks/compare.js): real commands, files, git and hooks, through the mod's own
 // code. Only the session and the model are replaced. The model passes everything, unless told otherwise.
 import assert from 'node:assert/strict'
-import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { register } from '../hooks/register.js'
+import { runHook, startSession } from './plugin.mjs'
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-compare-')))
 const main = join(scratch, 'main')
@@ -26,8 +27,8 @@ const configure = (more = {}) => put('tdd.config.json', JSON.stringify({ commitC
 
 mkdirSync(main)
 sh('git init -q -b main')
-execFileSync('node', [join(import.meta.dirname, '../install.mjs'), main, '--yes', '--git-hook'], { env })
 configure()
+startSession(main, env)
 put('.gitignore', '__pycache__/\nbuild/\n')
 put('src/a.py', 'def a():\n    return 1\n')
 put('src/b.py', 'def b():\n    return 2\n')
@@ -93,9 +94,8 @@ async function quiet() {
 
 /** The gate's answer for a call, as Claude Code asks for it after the mod. */
 function gate(command, tool_use_id) {
-  const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command }, tool_use_id, cwd: world.cwd, session_id: world.session })
-  const hook = 'bash "$CLAUDE_PROJECT_DIR"/.claude/skills/tdd-check/gate/tdd-gate.sh || exit 2'
-  const { status, stdout, stderr } = spawnSync('bash', ['-c', hook], { input, cwd: main, env, encoding: 'utf8' })
+  const payload = { tool_name: 'Bash', tool_input: { command }, tool_use_id, cwd: world.cwd, session_id: world.session }
+  const { status, stdout, stderr } = runHook('PreToolUse', main, payload, { tool: 'Bash', env })
   assert.equal(status, 0, stderr)
   return stdout === '' ? null : JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason
 }
@@ -285,6 +285,14 @@ test('new tests are run after the command that wrote them, and the next change w
   await bash(`${add.replace('test_new', 'test_newer')}; pytest --version || true`)
   await quiet()
   assert.deepEqual([world.told, running()], [[], []])
+  configure()
+})
+
+test('the run of a new test is recorded for the commit check', async () => {
+  configure({ newTests: { command: 'echo "$PYTHONPATH" #' } })
+  await bash("printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py")
+  await quiet()
+  assert.equal(world.told.join().trim().endsWith(join(import.meta.dirname, '../record')), true, world.told.join())
   configure()
 })
 

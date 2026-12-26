@@ -19,8 +19,11 @@ export function addedTests(path, before, after) {
   return [...testNames(after)].filter((name) => !old.has(name))
 }
 
+// The start of the session leaves the recorder's folder there, for the commit check (gate/session-start.mjs).
+const RECORDED = 'folder=$(git config tdd-check.recorder) && export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$folder"'
+
 async function report($, file, names, checkout, { command, seconds }) {
-  const argv = ['bash', '-c', `${command} "$@"`, 'tdd-check', file, '-k', names.join(' or ')]
+  const argv = ['bash', '-c', `${RECORDED}\n${command} "$@"`, 'tdd-check', file, '-k', names.join(' or ')]
   try {
     const { exitCode, stdout, stderr } = await $.process.run(argv, { cwd: checkout, timeoutMs: seconds * 1000 })
     return `ran ${names.join(', ')} (exit ${exitCode}):\n${`${stdout}${stderr}`.trim().slice(-MAX_CHARS)}`

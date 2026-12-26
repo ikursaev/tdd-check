@@ -5,7 +5,7 @@
 // commit stays blocked by tdd-gate.mjs. Any failure here lets the turn end.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkoutsOf, readConfig } from './project.mjs'
+import { checkoutsOf, hasOwnGate, readConfig } from './project.mjs'
 import { listed, verdictsIn } from './verdicts.mjs'
 
 const payload = JSON.parse(readFileSync(0, 'utf8'))
@@ -23,7 +23,7 @@ function markTold(refused) {
   }
 }
 
-if (!payload.stop_hook_active && readConfig(project).judgeInBackground) {
+if (!payload.stop_hook_active && !hasOwnGate(project) && readConfig(project).judgeInBackground) {
   const agent = payload.agent_id ?? null
   const isOwn = (record) => record.session === payload.session_id && record.agent === agent && !record.told
   const { refused } = await verdictsIn(checkoutsOf(project), isOwn)

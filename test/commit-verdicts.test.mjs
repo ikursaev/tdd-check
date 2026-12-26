@@ -1,12 +1,12 @@
 // The git hook and the verdicts on Claude's writes: real commits in real repositories, with the records the mod leaves.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { startSession } from './plugin.mjs'
 
-const INSTALL = join(import.meta.dirname, '../install.mjs')
 const OLD = 'A = 1\n'
 const REFUSED = /undo or correct these refused writes, then commit:\n- src\/a\.py: no failing test/
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
@@ -26,7 +26,8 @@ function put(project, files) {
 function repository() {
   const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-verdicts-')))
   git(project, 'init', '-q', '-b', 'main')
-  execFileSync('node', [INSTALL, project, '--yes', '--git-hook'], { env })
+  put(project, { 'tdd.config.json': '{"commitCheck": {"gitHook": true}}' })
+  startSession(project, env)
   put(project, { 'src/a.py': OLD, '.tdd/.gitignore': '*\n' })
   git(project, 'add', '-A')
   assert.equal(git(project, 'commit', '-q', '-m', 'base').status, 0)

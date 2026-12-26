@@ -1,4 +1,68 @@
 {
-  "description": "The TDD check of Write and Edit calls",
-  "modules": ["./register.js"]
+  "description": "The TDD check of what Claude writes and commits",
+  "modules": [
+    "./register.js"
+  ],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e \"$CLAUDE_PLUGIN_ROOT\"/gate/session-start.mjs ] || node \"$CLAUDE_PLUGIN_ROOT\"/gate/session-start.mjs",
+            "timeout": 20,
+            "statusMessage": "tdd-check"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-gate.sh ] || bash \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-gate.sh || exit 2",
+            "timeout": 90,
+            "statusMessage": "tdd-check"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-gate.mjs ] || node \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-gate.mjs || exit 2",
+            "timeout": 90,
+            "statusMessage": "tdd-check"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-stop.mjs ] || node \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-stop.mjs",
+            "timeout": 90,
+            "statusMessage": "tdd-check"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -e \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-stop.mjs ] || node \"$CLAUDE_PLUGIN_ROOT\"/gate/tdd-stop.mjs",
+            "timeout": 90,
+            "statusMessage": "tdd-check"
+          }
+        ]
+      }
+    ]
+  }
 }

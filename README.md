@@ -3,31 +3,26 @@
 Test-driven development for Claude Code. Refuses production code that no failing test asked for. Rules and prompt come from [Probity](https://github.com/nizos/probity), which isn't required.
 
 - **Mod** (`hooks/`): judges each write from inside the session, in the background, those of shell commands included.
-- **Gate** (`gate/`): project hooks that refuse writes the mod didn't see, and commits of writes it refused. Needed because Claude Code silently skips a mod that fails to load.
+- **Gate** (`gate/`): hooks of the plugin that refuse writes the mod didn't see, and commits of writes it refused. Needed because Claude Code silently skips a mod that fails to load.
+
+Everything is in the plugin. A project holds only its settings, `tdd.config.json`, if it has any. Without the plugin nothing is checked.
 
 ## Install
 Requires Node 22+ and bash.
 
     /plugin marketplace add ikursaev/tdd-check
     /plugin install tdd-check@tdd-check
-    /reload-plugins
 
-Once per project, to enforce the check:
-
-    /tdd-check:setup
-
-This copies the mod and the gate to `.claude/skills/tdd-check` and adds four hooks to `.claude/settings.json`. Commit both and reload. Collaborators don't need the plugin, but must trust the folder. Don't edit the copy.
-
-Without the plugin: `node install.mjs <project> [--git-hook]`.
+Then start a new session. To have it on for everyone who works on a project, add it to `enabledPlugins` and `extraKnownMarketplaces` in `.claude/settings.json`.
 
 To update:
 
     /plugin marketplace update tdd-check
     /plugin update tdd-check@tdd-check
-    /reload-plugins
-    /tdd-check:setup
 
-If a project has the copy and you have the plugin, only the plugin loads. `/plugin` lists the copy as not loaded.
+To remove it, uninstall the plugin. The commit check then does nothing any more; `git config --remove-section hook.tdd-check` and the same for `tdd-check` take out its entries too.
+
+**From 4.x**, which kept a copy in the project: remove `.claude/skills/tdd-check`, its four hooks in `.claude/settings.json`, its entry in `.pre-commit-config.yaml` or `.git/hooks/pre-commit`, and `tdd_record` in `conftest.py`, all in one commit. While a project starts the gate of its copy, the plugin's stands aside.
 
 ## Checks
 | Action | Rule |
@@ -40,7 +35,7 @@ If a project has the copy and you have the plugin, only the plugin loads. `/plug
 
 All git worktrees of the project are covered. Files outside it are not.
 
-If the gate fails, the call is blocked. `disableAllHooks` turns everything off.
+If the gate fails, the call is blocked. `disableAllHooks` turns off the gate and the mod.
 
 ## Verdicts
 A write runs at once and is judged meanwhile, usually within 5 seconds. If it is refused, the agent is told and must undo or correct it. The next write of that file is judged from the text before the refusal.
@@ -108,16 +103,18 @@ An invalid file blocks project writes, commits and guarded shell commands until 
 | | `gitHook` | `session` |
 |---|---|---|
 | Checked by | A git hook, in every commit | The gate, in Claude's commands that name `git commit` |
-| Tests | Pytest ran each test file in the commit that holds a test, with the content being committed | Any run of `testCommand` after Claude's last write |
+| Tests | In Claude's commits: pytest ran each test file in the commit that holds a test, with the content being committed | Any run of `testCommand` after Claude's last write |
 | Verdicts | On the writes the commit holds | On all writes in that checkout. If the command doesn't show where it commits, on the session's own |
-| Applies to | Everyone who commits | Claude, without `gitHook` |
-| Set up by | `/tdd-check:setup`, once per clone | Nothing |
+| Applies to | Everyone who commits in the clone | Claude, without `gitHook` |
+| Set up by | The start of a session, once per clone | Nothing |
 
 Neither looks at whether the tests passed.
 
 `gitHook` runs no tests. It sees commits made by scripts too, and text that only mentions a commit never triggers it. In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
 
-With `gitHook`, the gate refuses Claude's `git commit` in a clone without the hook, `--no-verify`, and changes to `core.hooksPath`. It ignores quoted text, but doesn't look into scripts. In a worktree whose copy is older than 4.1, the gate asks for the verdicts itself. With a copy older than 4.2, a command that names `git commit` keeps the text rules.
+The start of a session registers the check in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorder of test runs on the `PYTHONPATH` of the session's commands, where pytest finds it. No file of the project changes. Git must know `git hook list` with hooks from its settings (2.56 does); with an older one the session is told, and `session` holds instead.
+
+With `gitHook`, the gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook.*`. It ignores quoted text, but doesn't look into scripts.
 
 ## Files written
 `.tdd/` in each checkout, ignored by git:

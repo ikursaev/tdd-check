@@ -1,5 +1,5 @@
 // The project's checkouts and its settings.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { CONFIG, parseConfig } from '../hooks/config.js'
@@ -13,7 +13,7 @@ export function realPath(path) {
 
 export const isInside = (path, folder) => path === folder || path.startsWith(folder + sep)
 
-const isInGit = (folder) =>
+export const isInGit = (folder) =>
   existsSync(join(folder, '.git')) || (dirname(folder) !== folder && isInGit(dirname(folder)))
 
 /** The checkouts of the project in `folder`, the main one first. */
@@ -32,3 +32,19 @@ export function readConfig(folder) {
   const path = join(folder, CONFIG)
   return parseConfig(existsSync(path) ? readFileSync(path, 'utf8') : null)
 }
+
+/**
+ * Whether the project holds a copy of the check from before 5.0 and starts that one's gate. This one then stands aside:
+ * a write's marker serves one gate.
+ */
+export function hasOwnGate(project) {
+  const path = join(project, '.claude/settings.json')
+  return existsSync(path) && readFileSync(path, 'utf8').includes('skills/tdd-check/gate/')
+}
+
+/** Where a checkout's copy of the commit check from before 5.0 would be. */
+export const ownCommitCheck = (checkout) => join(checkout, '.claude/skills/tdd-check/gate/commit-check.mjs')
+
+/** Whether git runs the commit check that session-start.mjs registers. An older git has no such hooks. */
+export const hasGitHook = (project) =>
+  spawnSync('git', ['-C', project, 'hook', 'list', 'pre-commit'], { encoding: 'utf8' }).stdout.split('\n').includes('tdd-check')
