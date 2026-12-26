@@ -8,9 +8,10 @@
 import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
 import { commitRefusal } from './commit.mjs'
-import { checkoutsOf, holderOf, isInside, realPath } from './project.mjs'
-import { FORBIDDEN_COMMANDS } from './tdd-rules.mjs'
+import { checkoutsOf, holderOf, isInside, readConfig, realPath } from './project.mjs'
+import { forbiddenCommands } from './tdd-rules.mjs'
 
 const NOT_LOADED =
   'the tdd-check mod did not run for this write, so nothing checked it. Changing the write does not help. Stop and ' +
@@ -34,9 +35,11 @@ function dropOldMarkers(folder) {
 
 function writeRefusal(path) {
   const file = realPath(path)
-  if (!/src|tests/i.test(file)) return null
+  // The way to correct a wrong config.
+  if (file === realPath(join(project, CONFIG))) return null
   const checkout = holderOf(file, checkoutsOf(project))
-  if (checkout === undefined || !/^(?:src|tests)[/\\]/i.test(relative(checkout, file))) return null
+  if (checkout === undefined) return null
+  if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), readConfig(project))) return null
   const id = payload.tool_use_id
   if (!/^[A-Za-z0-9_-]+$/.test(id ?? '')) return NOT_LOADED
   const marker = join(checkout, '.tdd/passed', id)
@@ -84,10 +87,25 @@ async function history() {
   return events
 }
 
+/** The reason of a check that refuses the call, null when it passes. A wrong config refuses it too. */
+async function reasonOf(check) {
+  try {
+    return await check()
+  } catch (error) {
+    if (error instanceof ConfigError) return error.message
+    throw error
+  }
+}
+
+async function brokenRule(command) {
+  const config = readConfig(project)
+  const broken = forbiddenCommands(config.folders).find(({ match }) => match.test(command))
+  return broken?.reason ?? commitRefusal(command, history, project, config)
+}
+
 async function commandRefusal(command) {
   if (typeof command !== 'string') throw new Error('tdd-gate: the Bash call has no command')
-  const broken = FORBIDDEN_COMMANDS.find(({ match }) => match.test(command))
-  const reason = broken?.reason ?? (await commitRefusal(command, history, project))
+  const reason = await reasonOf(() => brokenRule(command))
   return reason === null || runsElsewhere(command) ? null : reason
 }
 
@@ -95,7 +113,7 @@ const { command, file_path, notebook_path } = payload.tool_input
 const reason =
   payload.tool_name === 'Bash'
     ? await commandRefusal(command)
-    : writeRefusal(resolve(payload.cwd ?? project, file_path ?? notebook_path))
+    : await reasonOf(() => writeRefusal(resolve(payload.cwd ?? project, file_path ?? notebook_path)))
 if (reason !== null) {
   const decision = { permissionDecision: 'deny', permissionDecisionReason: `TDD check: ${reason}` }
   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }))

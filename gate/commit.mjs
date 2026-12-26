@@ -1,38 +1,6 @@
 // The commit rule: `git commit` waits until the tests have run after the last write that needs them.
-// tdd.config.json at the top of the project sets the test command and the files that need no tests.
-import { existsSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { checkoutsOf, holderOf, realPath } from './project.mjs'
-
-const CONFIG = 'tdd.config.json'
-const DEFAULTS = {
-  testCommand: 'pytest',
-  noTestsNeeded: { files: ['**/*.md'], exclusions: ['**/src/**', '**/tests/**'] },
-}
-
-const isTexts = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string' && item.trim() !== '')
-
-/** Throws on a key it doesn't know, so that a misspelt one never goes unnoticed. */
-function onlyKeys(value, keys, where) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`${where} must be an object`)
-  const unknown = Object.keys(value).find((key) => !keys.includes(key))
-  if (unknown !== undefined) throw new Error(`${where} has an unknown key "${unknown}" (known: ${keys.join(', ')})`)
-}
-
-/** The project's settings. A key that is left out keeps its default. */
-function readConfig(project) {
-  const path = join(project, CONFIG)
-  if (!existsSync(path)) return DEFAULTS
-  const given = JSON.parse(readFileSync(path, 'utf8'))
-  onlyKeys(given, Object.keys(DEFAULTS), CONFIG)
-  if (given.noTestsNeeded !== undefined) onlyKeys(given.noTestsNeeded, Object.keys(DEFAULTS.noTestsNeeded), 'noTestsNeeded')
-  const config = { ...DEFAULTS, ...given, noTestsNeeded: { ...DEFAULTS.noTestsNeeded, ...given.noTestsNeeded } }
-  if (!isTexts([config.testCommand])) throw new Error('testCommand must be a text')
-  for (const [key, value] of Object.entries(config.noTestsNeeded)) {
-    if (!isTexts(value)) throw new Error(`noTestsNeeded.${key} must be a list of patterns`)
-  }
-  return config
-}
 
 const escaped = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
 
@@ -63,18 +31,11 @@ function untestedWrites(history, testCommand) {
 }
 
 /**
- * Why a commit in `project` must wait, or null. `history` resolves to the session's commands and writes, oldest
- * first. A write outside the project needs no tests here.
+ * Why a commit in `project` must wait, or null. `config` holds the project's settings, and `history` resolves to
+ * the session's commands and writes, oldest first. A write outside the project needs no tests here.
  */
-export async function commitRefusal(command, history, project) {
+export async function commitRefusal(command, history, project, { testCommand, noTestsNeeded }) {
   if (!isGitCommit(command)) return null
-  let config
-  try {
-    config = readConfig(project)
-  } catch (error) {
-    return `${CONFIG} can't be used: ${error.message}. Correct it before committing.`
-  }
-  const { testCommand, noTestsNeeded } = config
   const paths = untestedWrites(await history(), testCommand)
   const checkouts = checkoutsOf(project)
   const untested = paths?.find((path) => {

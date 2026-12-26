@@ -1,9 +1,10 @@
-// The TDD check of Claude's writes to src/ and tests/, inside Claude Code (README.md).
+// The TDD check of Claude's writes to the checked folders, inside Claude Code (README.md).
 //
 // It decides every such write: it refuses it, or leaves a marker named after the call and lets it run. A
 // write it can't judge is refused too. The project's gate, a command hook that runs after this, refuses a
 // write without a marker, so a mod that didn't load or failed never lets one pass.
 import { checkoutOf } from './checkout.js'
+import { ConfigError } from './config.js'
 import { codeLines, isMechanicalEdit } from './mechanical.js'
 import { promptBlocks, readVerdict, recentEvents } from './prompt.js'
 
@@ -83,7 +84,13 @@ async function leaveMarker($, e, checkout) {
 }
 
 async function check($, e, next) {
-  const checkout = await checkoutOf($, e.file_path)
+  let checkout
+  try {
+    checkout = await checkoutOf($, e.file_path)
+  } catch (error) {
+    if (error instanceof ConfigError) return { deny: `TDD check: ${error.message}` }
+    throw error
+  }
   if (checkout === null) return next(e)
   const verdict = await judge($, e, checkout).catch((error) => unjudged(error?.message ?? String(error)))
   if (verdict.kind !== 'pass') return { deny: `TDD check: ${verdict.reason}` }

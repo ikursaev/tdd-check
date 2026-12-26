@@ -10,8 +10,9 @@ const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, c
 const answer = (text: string): ModelReply => ({ value: { isAnswered: true, text, usage } })
 const PASS = answer('{"kind":"pass","reason":""}')
 
-function stubFiles(on: On, seen: Seen) {
+function stubFiles(on: On, seen: Seen, config?: string) {
   const present: Record<string, string> = {
+    ...(config !== undefined && { '/repo/tdd.config.json': config }),
     [FILE]: OLD,
     '/repo/src/page.js': OLD,
     '/repo/.git/HEAD': '',
@@ -37,9 +38,9 @@ function stubModel(on: On, seen: Seen, reply: (attempt: number) => ModelReply) {
   })
 }
 
-function session(on: On, reply: (attempt: number) => ModelReply) {
+function session(on: On, reply: (attempt: number) => ModelReply, config?: string) {
   const seen: Seen = { prompts: [], written: {}, ran: 0 }
-  stubFiles(on, seen)
+  stubFiles(on, seen, config)
   stubModel(on, seen, reply)
   on('tool.call', () => {
     seen.ran += 1
@@ -129,6 +130,29 @@ test('a write in any worktree of the project is checked, with the marker in that
   expect(seen.prompts.length).toBe(2)
   const folders = markers(seen).map(([path]) => path.slice(0, path.indexOf('/.tdd/')))
   expect(folders).toEqual(['/wt/a', '/repo/build/b'])
+})
+
+test('tdd.config.json sets the checked folders, a worktree inside one included', async ($, on) => {
+  const seen = session(on, () => PASS, '{"folders": ["build", "lib/a"]}')
+  const checked = ['/repo/build/x.py', '/repo/build/b/lib/a/x.py', '/wt/a/lib/a/x.py']
+  for (const file_path of checked) await $.tool.call({ tool: 'Write', file_path, content: 'x = 1\n' })
+  const folders = markers(seen).map(([path]) => path.slice(0, path.indexOf('/.tdd/')))
+  expect(folders).toEqual(['/repo', '/repo/build/b', '/wt/a'])
+  const others = [FILE, '/repo/build/b/x.py', '/repo/lib/x.py']
+  for (const file_path of others) await $.tool.call({ tool: 'Write', file_path, content: 'x = 1\n' })
+  expect(seen.prompts.length).toBe(checked.length)
+  expect(seen.ran).toBe(checked.length + others.length)
+})
+
+test('while tdd.config.json is wrong, only the file itself can be written in the project', async ($, on) => {
+  const seen = session(on, () => PASS, '{"folder": ["lib"]}')
+  const result = await $.tool.call({ tool: 'Write', file_path: '/repo/docs/a.md', content: 'x' })
+  expect(String(result.deny).includes('unknown key "folder"')).toBe(true)
+  expect(seen.ran).toBe(0)
+  for (const file_path of ['/repo/tdd.config.json', '/other/src/a.py']) {
+    await $.tool.call({ tool: 'Write', file_path, content: '{}' })
+  }
+  expect(seen.ran).toBe(2)
 })
 
 test('a file outside src and tests of the project is not its business', async ($, on) => {

@@ -189,6 +189,43 @@ test('a write outside the project needs no test run, one in its other worktree d
   assert.equal(commit(project, [PYTEST, wrote(worktree, 'docs/a.md')]), null)
 })
 
+test('tdd.config.json sets the checked folders', () => {
+  const project = repository()
+  configure(project, { folders: ['lib', 'packages/api/code.d'] })
+  for (const name of ['lib/a.py', 'packages/api/code.d/a.ts']) {
+    assert.match(write(project, join(project, name)), /did not run/, name)
+    leaveMarker(project, join(project, name))
+    assert.equal(write(project, join(project, name)), null, name)
+  }
+  for (const name of ['src/a.py', 'library/a.py', 'code.d/a.ts', 'packages/api/a.ts']) {
+    assert.equal(write(project, join(project, name)), null, name)
+  }
+  assert.match(run(project, 'echo x > lib/a.py'), /under lib\/ and packages\/api\/code\.d\/ with/)
+  assert.match(run(project, 'sed -i s/a/b/ $(find lib)'), /names lib or packages\/api\/code\.d anywhere/)
+  assert.notEqual(run(project, 'cd packages/api && echo x > code.d/a.ts'), null)
+  for (const command of ['echo x > src/a.py', 'echo x > packages/api/codeXd/a.ts', 'ls lib']) {
+    assert.equal(run(project, command), null, command)
+  }
+  assert.notEqual(commit(project, [PYTEST, wrote(project, 'lib/a.md')]), null)
+  assert.equal(commit(project, [PYTEST, wrote(project, 'src/a.md')]), null)
+})
+
+test('the shell check before Node finds the folders in any layout of the file', () => {
+  const project = repository()
+  const layouts = [
+    '{"folders":["lib"]}',
+    '{\n  "testCommand": "x",\n  "folders" : [\n    "a/b",\n    "lib"\n  ]\n}',
+    '{"folders": ["l\\u0069b"]}',
+  ]
+  for (const text of layouts) {
+    writeFileSync(join(project, 'tdd.config.json'), text)
+    assert.match(run(project, 'echo x > lib/a.py'), /Edit\/Write/, text)
+    assert.equal(run(project, 'echo x > src/a.py'), null, text)
+  }
+  configure(project, { testCommand: 'npm test' })
+  assert.match(run(project, 'echo x > src/a.py'), /Edit\/Write/)
+})
+
 test('tdd.config.json sets the test command and the files that need no test run', () => {
   const project = repository()
   const files = ['**/*.md', '.claude/settings*.json']
@@ -212,7 +249,7 @@ test('a key left out of tdd.config.json keeps its default', () => {
   assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.md')]), null)
 })
 
-test('a commit is refused while tdd.config.json is wrong', () => {
+test('writes and guarded commands are refused while tdd.config.json is wrong', () => {
   const project = repository()
   const cases = [
     [{ notestsNeeded: {} }, /unknown key "notestsNeeded"/],
@@ -221,14 +258,23 @@ test('a commit is refused while tdd.config.json is wrong', () => {
     [{ noTestsNeeded: null }, /noTestsNeeded must be an object/],
     [{ testCommand: ' ' }, /testCommand must be a text/],
     [[], /must be an object/],
+    [{ folders: [] }, /at least one folder/],
+    [{ folders: 'src' }, /at least one folder/],
+    [{ folders: ['src', '../lib'] }, /"\.\.\/lib", which is not a plain path/],
+    [{ folders: ['src/'] }, /not a plain path/],
+    [{ folders: ['.'] }, /not a plain path/],
   ]
   for (const [config, reason] of cases) {
     configure(project, config)
     assert.match(commit(project, [PYTEST]), reason)
+    assert.match(write(project, join(project, 'docs/a.md')), reason)
+    assert.match(run(project, 'echo x > src/a.py'), reason)
   }
   writeFileSync(join(project, 'tdd.config.json'), '{')
   assert.match(commit(project, [PYTEST]), /tdd\.config\.json can't be used/)
   assert.equal(run(project, 'git status'), null)
+  assert.equal(write(project, join(project, 'tdd.config.json')), null)
+  assert.equal(write(project, join(folder(), 'a.md')), null)
 })
 
 test("a subagent's commit is judged by its own transcript", () => {

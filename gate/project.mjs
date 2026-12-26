@@ -1,7 +1,8 @@
-// Where a path lies: in which checkout of the project, if any.
+// The project's checkouts and its settings.
 import { execFileSync } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
+import { CONFIG, parseConfig } from '../hooks/config.js'
 
 /** The real path of a file that may not exist yet. */
 export function realPath(path) {
@@ -25,3 +26,9 @@ export function checkoutsOf(folder) {
 /** The checkout that holds a real path. One worktree can lie inside another checkout: the longest one holds it. */
 export const holderOf = (path, checkouts) =>
   checkouts.filter((folder) => isInside(path, folder)).sort((a, b) => b.length - a.length)[0]
+
+/** The settings of the project in `folder`. Throws a ConfigError when they can't be used. */
+export function readConfig(folder) {
+  const path = join(folder, CONFIG)
+  return parseConfig(existsSync(path) ? readFileSync(path, 'utf8') : null)
+}

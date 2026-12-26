@@ -1,7 +1,8 @@
 // The TDD rules about shell commands, for tdd-gate.mjs.
 // Never loosen a pattern: a false positive costs a detour, a gap reopens a way around TDD.
 
-export const FORBIDDEN_COMMANDS = [
+// Written for the folders src and tests; forbiddenCommands() puts the project's own in their place.
+const RULES = [
   // A `>` right before `=` is never a write into src/ or tests/: in a shell `>=3` redirects into a file
   // named `=3`, so a version specifier (`--with 'mutmut>=3' ... tests/test_x.py`) was refused for nothing.
   // `>|` (noclobber override) is a redirect too, and the `|` right after the `>` used to stop the
@@ -60,3 +61,19 @@ export const FORBIDDEN_COMMANDS = [
       'Change files under src/ and tests/ with the Edit/Write tools so TDD enforcement can check them; install, dd, rsync, tar -x, ln, curl and wget naming src or tests are refused.',
   },
 ]
+
+/**
+ * The rules for the checked folders. Of `packages/api/src` they look for `src`, because a command can reach the
+ * folder by a relative path.
+ */
+export function forbiddenCommands(folders) {
+  const names = [...new Set(folders.map((folder) => folder.split('/').at(-1).replaceAll('.', '\\.')))].join('|')
+  const listed = (end, word) => folders.map((folder) => folder + end).join(` ${word} `)
+  return RULES.map(({ match, reason }) => ({
+    match: new RegExp(match.source.replaceAll('(?:src|tests)', () => `(?:${names})`), match.flags),
+    reason: reason
+      .replaceAll('src/ and tests/', () => listed('/', 'and'))
+      .replaceAll('src/ or tests/', () => listed('/', 'or'))
+      .replaceAll('src or tests', () => listed('', 'or')),
+  }))
+}

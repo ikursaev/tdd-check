@@ -18,17 +18,21 @@ The gate's entries belong in the project's settings, not in the plugin: a plugin
 Commit the copied folder and the settings. They are plain files, so every git worktree has them too. Don't edit the copy: the installer prints a digest of its files, which a check of yours can pin.
 
 ## What it checks
-**Writes** (Write and Edit) to files under `src/` or `tests/` at the top of the project or of any of its git worktrees:
+**Writes** (Write and Edit) to files in the checked folders (`src/` and `tests/` unless you name others), at the top of the project or of any of its git worktrees:
 1. A Python write that only deletes lines, changes imports or changes comments passes without a model. So does one that adds exactly one test.
 2. Any other write goes to the model (Opus), which passes or refuses it. A failed call is tried once more.
 3. A write that can't be judged is refused, with the reason.
 
-**Shell commands** (`gate/tdd-rules.mjs`): one that would write into `src/` or `tests/` is refused, because the mod sees only Write and Edit. The rules read the command's text, so a command that merely quotes such a write is refused too. A command that starts with `cd <absolute folder> &&` out of the project isn't checked.
+**Shell commands** (`gate/tdd-rules.mjs`): one that would write into a checked folder is refused, because the mod sees only Write and Edit. The rules read the command's text, so a command that merely quotes such a write is refused too. A command that starts with `cd <absolute folder> &&` out of the project isn't checked.
 
-**Commits** (`gate/commit.mjs`): `git commit` is refused until the tests have run after the last write that needs them. `tdd.config.json` at the top of the project sets which command runs the tests and which files need none:
+**Commits** (`gate/commit.mjs`): `git commit` is refused until the tests have run after the last write that needs them.
+
+## Settings
+`tdd.config.json` at the top of the project. These are the defaults; a key that is left out keeps its own:
 
 ```json
 {
+  "folders": ["src", "tests"],
   "testCommand": "pytest",
   "noTestsNeeded": {
     "files": ["**/*.md"],
@@ -37,7 +41,11 @@ Commit the copied folder and the settings. They are plain files, so every git wo
 }
 ```
 
-A write needs no test run when it matches `files` and none of `exclusions`. These are the defaults: a key that is left out, or a missing file, keeps them. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run. While the file is wrong (an unknown key, broken JSON), commits are refused with the reason.
+- `folders`: the checked folders, as plain paths from the top of the checkout (`packages/api/src`). Patterns aren't allowed, because the shell rules look for each folder's last name (`src`) in the command. Name the test folder too.
+- `testCommand`: the command that runs the tests, found as words in a shell command.
+- `noTestsNeeded`: a write needs no test run before a commit when it matches `files` and none of `exclusions`. Without `exclusions`, each checked folder is one. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run.
+
+The project's own file counts in all its worktrees. While it is wrong (an unknown key, broken JSON), writes to the project, commits and guarded shell commands are refused with the reason; only the file itself can be written.
 
 Any failure of the gate blocks the call. `disableAllHooks` turns everything off.
 
