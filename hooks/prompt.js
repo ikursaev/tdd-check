@@ -17,8 +17,11 @@ const outputText = (content) =>
     ? content
     : (content ?? []).flatMap((block) => (typeof block.text === 'string' ? [block.text] : [])).join('\n')
 
-/** The session's recent prompts and tool calls, oldest first, without the call being judged. */
-export function recentEvents(messages, currentId) {
+/**
+ * The session's recent prompts and tool calls, oldest first, without the call being judged. `changes` may hold, by a
+ * call's id, a function that corrects its output.
+ */
+export function recentEvents(messages, currentId, changes = new Map()) {
   const events = []
   const calls = new Map()
   for (const { role, content } of messages) {
@@ -30,7 +33,8 @@ export function recentEvents(messages, currentId) {
         events.push(event)
       } else if (block.type === 'tool_result') {
         const event = calls.get(block.tool_use_id)
-        if (event) event.output = outputText(block.content)
+        const change = changes.get(block.tool_use_id) ?? ((output) => output)
+        if (event) event.output = change(outputText(block.content))
       } else if (block.type === 'text' && role === 'user' && !block.text.startsWith('<system-reminder>')) {
         events.push({ prompt: block.text })
       }

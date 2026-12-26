@@ -1,0 +1,189 @@
+// Judging while the agent goes on, and the run of new tests.
+import { expect, test } from 'claude-code/testing'
+import { API_ERROR, FILE, OLD, PASS, edit, records, refuse, session, write } from './session.ts'
+
+type Seen = ReturnType<typeof session>
+const until = async (holds: () => boolean) => {
+  for (let i = 0; i < 400 && !holds(); i += 1) await new Promise((done) => setTimeout(done, 2))
+  expect(holds()).toBe(true)
+}
+const judged = (seen: Seen) => until(() => Object.keys(records(seen, 'pending')).length === 0)
+const entries = (seen: Seen, file = 'src/a.py') => {
+  const text = records(seen, 'refused')[`${file}.json`]
+  return text === undefined ? [] : (JSON.parse(text).entries as { before: string | null; reason: string; agent: string | null }[])
+}
+const NO_RUN = { newTests: { run: false } }
+
+test('a write runs before its verdict, with a pending record until then', async ($, on) => {
+  let give = (_: typeof PASS) => {}
+  const seen = session(on, () => new Promise((resolve) => (give = resolve)))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  expect(seen.ran).toBe(1)
+  const [record] = Object.values(records(seen, 'pending')).map((text) => JSON.parse(text))
+  expect([record.file, record.before, record.session, record.agent]).toEqual(['src/a.py', OLD, 's1', null])
+  expect(Object.keys(records(seen, 'passed')).length).toBe(1)
+  await until(() => seen.prompts.length === 1)
+  give(PASS)
+  await judged(seen)
+  expect(entries(seen)).toEqual([])
+  expect(seen.told).toEqual([])
+})
+
+test('a refusal is recorded and told to the agent that wrote the file', async ($, on) => {
+  const seen = session(on, () => refuse('no failing test.'))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await judged(seen)
+  expect(entries(seen).map(({ before, reason }) => [before, reason])).toEqual([[OLD, 'no failing test.']])
+  await until(() => seen.told.length === 1)
+  expect(seen.told[0].text.includes('src/a.py ran, but is refused: no failing test.')).toBe(true)
+})
+
+test('undoing a refused write settles it without the model', async ($, on) => {
+  const seen = session(on, () => refuse('no'))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await judged(seen)
+  await $.tool.call(edit('LIMIT = 4', 'LIMIT = 3'))
+  expect(entries(seen)).toEqual([])
+  expect(seen.prompts.length).toBe(1)
+})
+
+test('the next write of a refused file is judged from the text before the refusal, and a pass settles it', async ($, on) => {
+  const seen = session(on, (attempt) => (attempt < 3 ? refuse(`no ${attempt}`) : PASS))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await judged(seen)
+  await $.tool.call(edit('LIMIT = 4', 'LIMIT = 5'))
+  await judged(seen)
+  expect(entries(seen).map(({ before, reason }) => [before, reason])).toEqual([[OLD, 'no 2']])
+  await $.tool.call(edit('LIMIT = 5', 'LIMIT = 6'))
+  await judged(seen)
+  expect(seen.prompts[2].includes('LIMIT = 3') && seen.prompts[2].includes('LIMIT = 6')).toBe(true)
+  expect(entries(seen)).toEqual([])
+})
+
+test('a harmless write does not settle a refusal of the same file', async ($, on) => {
+  const seen = session(on, () => refuse('no'))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await judged(seen)
+  await $.tool.call(edit('import os\n', 'import os\nimport sys\n'))
+  expect(seen.prompts.length).toBe(1)
+  expect(entries(seen).length).toBe(1)
+})
+
+test('a pass does not settle the refusal of a write that was still being judged', async ($, on) => {
+  const give: ((reply: typeof PASS) => void)[] = []
+  const seen = session(on, () => new Promise((resolve) => give.push(resolve)))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await $.tool.call(edit('LIMIT = 4', 'LIMIT = 5'))
+  await until(() => give.length === 2)
+  give[0](refuse('first'))
+  await until(() => entries(seen).length === 1)
+  give[1](PASS)
+  await judged(seen)
+  expect(entries(seen).map(({ before, reason }) => [before, reason])).toEqual([[OLD, 'first']])
+})
+
+test('a refusal of a file that something else brought back counts no more', async ($, on) => {
+  const seen = session(on, (attempt) => (attempt === 1 ? refuse('no') : PASS))
+  await $.tool.call(write('/repo/src/new.py', 'x = 1\n'))
+  await judged(seen)
+  expect(entries(seen, 'src/new.py')[0].before).toBe(null)
+  delete seen.files['/repo/src/new.py']
+  await $.tool.call(write('/repo/src/new.py', 'import os\n'))
+  expect(entries(seen, 'src/new.py')).toEqual([])
+})
+
+test('a write that did not run leaves nothing behind', async ($, on) => {
+  const seen = session(on, () => refuse('no'))
+  await $.tool.call(write('/repo/src/new.py', 'DENIED\n'))
+  await judged(seen)
+  expect(records(seen, 'refused')).toEqual({})
+  expect(seen.told).toEqual([])
+})
+
+test('later prompts tell that a write was refused', async ($, on) => {
+  const seen = session(on, () => refuse('no failing test'))
+  await $.tool.call({ ...edit('LIMIT = 3', 'LIMIT = 4') })
+  await judged(seen)
+  const [id] = Object.keys(records(seen, 'passed'))
+  seen.messages = [
+    { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Edit', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'updated successfully' }] },
+  ]
+  await $.tool.call(edit('LIMIT = 4', 'LIMIT = 5'))
+  await until(() => seen.prompts.length === 2)
+  expect(seen.prompts[1].includes('Edit({}) → TDD check refused this write: no failing test')).toBe(true)
+  expect(seen.prompts[1].includes('updated successfully')).toBe(false)
+})
+
+test('a write without a verdict stays pending, and a commit has it judged again', async ($, on) => {
+  const seen = session(on, (attempt) => (attempt < 3 ? API_ERROR : PASS))
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await until(() => seen.told.length === 1)
+  expect(seen.told[0].text.includes('could not be judged: the model call failed (rate_limit)')).toBe(true)
+  const [record] = Object.values(records(seen, 'pending')).map((text) => JSON.parse(text))
+  expect(record.failed.includes('rate_limit')).toBe(true)
+  await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(seen.prompts.length).toBe(2)
+  await $.tool.call({ tool: 'Bash', command: 'cd x && git -C y commit -m z' })
+  await judged(seen)
+  expect(seen.prompts[2]).toBe(seen.prompts[0])
+  expect(entries(seen)).toEqual([])
+})
+
+test('a commit has the writes of an ended session judged, in every worktree, but not those that wait', async ($, on) => {
+  const seen = session(on, () => refuse('no'))
+  const record = { file: 'src/a.py', before: 'x', covered: [], model: 'opus', prompt: [{ text: 'P' }], agent: 'a1', session: 's0' }
+  seen.files['/wt/a/.tdd/pending/old.json'] = JSON.stringify({ ...record, id: 'old', at: seen.now - 200_000 })
+  seen.files['/repo/.tdd/pending/new.json'] = JSON.stringify({ ...record, id: 'new', at: seen.now - 1000 })
+  seen.files['/repo/.tdd/pending/gone.json'] = JSON.stringify({ ...record, id: 'gone', before: OLD, at: 0 })
+  seen.files['/wt/a/src/a.py'] = 'y'
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m z' })
+  await until(() => Object.keys(records(seen, 'pending', '/wt/a')).length === 0)
+  expect(Object.keys(records(seen, 'refused', '/wt/a'))).toEqual(['src/a.py.json'])
+  expect(Object.keys(records(seen, 'pending'))).toEqual(['new.json'])
+  expect(seen.prompts).toEqual(['P'])
+})
+
+const TEST = '/repo/tests/test_a.py'
+const ONE = 'def test_one():\n    assert False\n'
+
+test('a new test is run after the write, and its result goes to the agent and the judge', async ($, on) => {
+  const seen = session(on, () => PASS, { newTests: { command: 'uv run pytest' } })
+  const result = await $.tool.call(write(TEST, ONE))
+  expect(seen.commands).toEqual([['bash', '-c', 'uv run pytest "$@"', 'tdd-check', TEST, '-k', 'test_one']])
+  expect(result.context).toEqual(['TDD check ran test_one (exit 1):\n1 failed'])
+  const [id] = Object.keys(records(seen, 'passed'))
+  seen.messages = [
+    { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Write', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'created' }] },
+  ]
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await until(() => seen.prompts.length === 1)
+  expect(seen.prompts[0].includes('created\nTDD check ran test_one (exit 1):\n1 failed')).toBe(true)
+})
+
+test('only new tests are run, and none when newTests.run is false or the write failed', async ($, on) => {
+  const seen = session(on, () => PASS)
+  seen.files[TEST] = ONE
+  await $.tool.call(edit('assert False', 'assert True', TEST))
+  await $.tool.call(write('/repo/tests/helper.py', ONE))
+  await $.tool.call(write('/repo/tests/test_b.py', `# DENIED\n${ONE}`))
+  expect(seen.commands).toEqual([])
+  const text = `${ONE}\n\nclass TestX:\n    async def test_two(self):\n        pass\n\n    def test_three(self):\n        """\n        def test_no():\n        """\n`
+  await $.tool.call(write(TEST, text))
+  expect(seen.commands.map((argv) => argv.at(-1))).toEqual(['test_two or test_three'])
+  seen.files['/repo/tdd.config.json'] = JSON.stringify(NO_RUN)
+  await $.tool.call(write('/repo/tests/test_c.py', ONE))
+  expect(seen.commands.length).toBe(1)
+})
+
+test('a new test that cannot be run changes nothing but the note', async ($, on) => {
+  const seen = session(on, () => PASS)
+  seen.test = () => {
+    throw new Error('timed out')
+  }
+  const result = await $.tool.call(write(TEST, ONE))
+  expect(result.result).toBe('ok')
+  expect(String(result.context).includes('could not run test_one within 60 s')).toBe(true)
+  expect(seen.files[TEST]).toBe(ONE)
+})

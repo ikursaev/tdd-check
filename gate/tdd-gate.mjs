@@ -100,13 +100,13 @@ async function reasonOf(check) {
 async function brokenRule(command) {
   const config = readConfig(project)
   const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
-  return broken?.reason ?? commitRefusal(command, history, project, config)
+  const call = { cwd: payload.cwd ?? project, session: payload.session_id }
+  return broken?.reason ?? commitRefusal(command, history, project, config, call)
 }
 
 async function commandRefusal(command) {
   if (typeof command !== 'string') throw new Error('tdd-gate: the Bash call has no command')
-  const reason = await reasonOf(() => brokenRule(command))
-  return reason === null || runsElsewhere(command) ? null : reason
+  return runsElsewhere(command) ? null : reasonOf(() => brokenRule(command))
 }
 
 const { command, file_path, notebook_path } = payload.tool_input

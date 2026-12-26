@@ -20,7 +20,21 @@ test('it copies the mod and the gate and keeps the settings that were there', ()
     assert.equal(existsSync(join(folder, '.claude/skills/tdd-check', name)), true, name)
   }
   const { model, hooks } = settingsOf(folder)
-  assert.deepEqual([model, hooks.Stop, hooks.PreToolUse.length, hooks.PreToolUse.at(-1)], ['opus', [], 3, own])
+  assert.deepEqual([model, hooks.PreToolUse.length, hooks.PreToolUse.at(-1)], ['opus', 3, own])
+  assert.deepEqual([hooks.Stop.length, hooks.SubagentStop.length], [1, 1])
+})
+
+test('it replaces the entries of an older version and keeps the others', () => {
+  const folder = project()
+  const gate = '"$CLAUDE_PROJECT_DIR"/.claude/skills/tdd-check/gate'
+  const old = { matcher: 'Bash', hooks: [{ type: 'command', command: `bash ${gate}/tdd-gate.sh || exit 2`, timeout: 30 }] }
+  const own = { hooks: [{ type: 'command', command: 'true' }] }
+  mkdirSync(join(folder, '.claude'))
+  writeFileSync(join(folder, '.claude/settings.json'), JSON.stringify({ hooks: { PreToolUse: [own, old], Stop: [own], SessionStart: [own] } }))
+  install(folder, '--yes')
+  const { hooks } = settingsOf(folder)
+  assert.deepEqual([hooks.PreToolUse.length, hooks.PreToolUse.at(-1), hooks.Stop.at(-1), hooks.SessionStart], [3, own, own, [own]])
+  assert.equal(JSON.stringify(hooks).includes('"timeout":30'), false)
 })
 
 test('a second run replaces the copy and adds no second entry', () => {

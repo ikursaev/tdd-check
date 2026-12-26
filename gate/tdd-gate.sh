@@ -29,6 +29,6 @@ folder_names() {
 # Matching a large payload is slower than starting Node.
 if ((${#payload} < 10000)) && names=$(folder_names); then
   shopt -s nocasematch
-  [[ $payload =~ $names|patch|apply|commit|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
+  [[ $payload =~ $names|patch|apply|commit|hookspath|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
 fi
 node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" <<<"$payload" || exit 2

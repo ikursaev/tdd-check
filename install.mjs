@@ -1,21 +1,28 @@
 #!/usr/bin/env node
-// usage: node install.mjs <project> [--yes]
+// usage: node install.mjs <project> [--yes] [--git-hook]
 // Copies the mod and its gate into <project>/.claude/skills/tdd-check, in place of an older copy, and switches
 // the gate on in <project>/.claude/settings.json after showing the entries and asking (--yes: without asking).
+// --git-hook also sets up the commit check as a git hook (git-hook.mjs).
 import { createHash } from 'node:crypto'
 import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
+import { addGitHook } from './git-hook.mjs'
 
 const SOURCE = import.meta.dirname
-const FILES = ['.claude-plugin/plugin.json', 'LICENSE', 'package.json', 'gate/*', 'hooks/*']
+const FILES = ['.claude-plugin/plugin.json', 'LICENSE', 'package.json', 'gate/*', 'hooks/*', 'record/*.py']
 const GATE = '"$CLAUDE_PROJECT_DIR"/.claude/skills/tdd-check/gate'
-// Exit 2 blocks a call. Any other failure, a missing gate included, would let it through.
-const hook = (command) => ({ type: 'command', command: `${command} || exit 2`, timeout: 30, statusMessage: 'tdd-check' })
-const ENTRIES = [
-  { matcher: 'Bash', hooks: [hook(`bash ${GATE}/tdd-gate.sh`)] },
-  { matcher: 'Write|Edit|NotebookEdit', hooks: [hook(`node ${GATE}/tdd-gate.mjs`)] },
-]
+// Exit 2 blocks a call. Any other failure, a missing gate included, would let it through. The end of a turn is never
+// blocked by a failure. The time covers a wait for verdicts (gate/verdicts.mjs).
+const hook = (command) => ({ type: 'command', command, timeout: 90, statusMessage: 'tdd-check' })
+const ENTRIES = {
+  PreToolUse: [
+    { matcher: 'Bash', hooks: [hook(`bash ${GATE}/tdd-gate.sh || exit 2`)] },
+    { matcher: 'Write|Edit|NotebookEdit', hooks: [hook(`node ${GATE}/tdd-gate.mjs || exit 2`)] },
+  ],
+  Stop: [{ hooks: [hook(`node ${GATE}/tdd-stop.mjs`)] }],
+  SubagentStop: [{ hooks: [hook(`node ${GATE}/tdd-stop.mjs`)] }],
+}
 
 /** Copies the files and returns their digest: sha256 over each name, a newline, the bytes and a newline. */
 function copyTo(target) {
@@ -42,22 +49,28 @@ async function agrees() {
   return /^y(es)?$/i.test(answer.trim())
 }
 
+/** The hooks with this version's entries first, in place of those of an older version. */
+function withEntries(hooks) {
+  const isOurs = ({ hooks: commands }) => commands?.length > 0 && commands.every(({ command }) => command?.includes(GATE))
+  const events = Object.entries(ENTRIES).map(([event, own]) => [event, [...own, ...(hooks[event] ?? []).filter((entry) => !isOurs(entry))]])
+  return { ...hooks, ...Object.fromEntries(events) }
+}
+
 /** Returns whether the gate is on. */
 async function switchOn(path) {
   const settings = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
-  const present = settings.hooks?.PreToolUse ?? []
-  const missing = ENTRIES.filter((entry) => !present.some((other) => JSON.stringify(other) === JSON.stringify(entry)))
-  if (missing.length === 0) return true
-  console.log(`The gate needs these entries under hooks.PreToolUse of ${path}:\n${JSON.stringify(missing, null, 2)}`)
+  const present = JSON.stringify(settings.hooks ?? {})
+  if (Object.values(ENTRIES).flat().every((entry) => present.includes(JSON.stringify(entry)))) return true
+  console.log(`The gate needs these entries under hooks of ${path}, in place of its older ones:\n${JSON.stringify(ENTRIES, null, 2)}`)
   if (!(await agrees())) return false
-  settings.hooks = { ...settings.hooks, PreToolUse: [...missing, ...present] }
+  settings.hooks = withEntries(settings.hooks ?? {})
   writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`)
   return true
 }
 
 const [folder] = process.argv.slice(2).filter((word) => !word.startsWith('--'))
 if (folder === undefined || !existsSync(folder)) {
-  console.error('usage: node install.mjs <project> [--yes]')
+  console.error('usage: node install.mjs <project> [--yes] [--git-hook]')
   process.exit(1)
 }
 const project = resolve(folder)
@@ -67,4 +80,8 @@ if (await switchOn(join(project, '.claude/settings.json'))) {
 } else {
   console.error('The gate is off: nothing blocks a write when the mod does not load. Add the entries, or run this again.')
   process.exitCode = 1
+}
+if (process.argv.includes('--git-hook')) {
+  const left = addGitHook(project)
+  console.log(left.length === 0 ? 'The git hook is set up.' : `Left to do for the git hook:\n\n${left.join('\n\n')}`)
 }

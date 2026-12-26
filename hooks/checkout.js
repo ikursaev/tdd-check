@@ -37,6 +37,24 @@ async function holderOf($, path, project) {
   return null
 }
 
+async function settingsIn($, { root }) {
+  const config = `${root}/${CONFIG}`
+  return parseConfig((await $.fs.exists(config)) ? await $.fs.read(config) : null)
+}
+
+/** The project's settings. Throws when the config is wrong. */
+export async function settingsOf($) {
+  return settingsIn($, await projectOf($))
+}
+
+/** The project's checkouts: its git worktrees, or its folder without git. */
+export async function checkoutsOf($) {
+  const { root, repository } = await projectOf($)
+  if (repository === null) return [root]
+  const { stdout } = await $.process.run(['git', '-C', root, 'worktree', 'list', '--porcelain'])
+  return stdout.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [line.slice(9)] : []))
+}
+
 /**
  * The project's checkout that holds the file in a checked folder, with the project's settings, or null. Throws when
  * the config is wrong.
@@ -44,11 +62,10 @@ async function holderOf($, path, project) {
 export async function checkoutOf($, path) {
   if (!path.startsWith('/') || /\/\.{1,2}\//.test(path)) return null
   const project = await projectOf($)
-  const config = `${project.root}/${CONFIG}`
   // The way to correct a wrong config.
-  if (path === config) return null
+  if (path === `${project.root}/${CONFIG}`) return null
   const checkout = await holderOf($, path, project)
   if (checkout === null) return null
-  const settings = parseConfig((await $.fs.exists(config)) ? await $.fs.read(config) : null)
+  const settings = await settingsIn($, project)
   return isChecked(path.slice(checkout.length + 1), settings) ? { checkout, settings } : null
 }
