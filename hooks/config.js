@@ -9,6 +9,7 @@ const FOLDER = /^\w(?:[\w.-]*\w)?(?:\/\w(?:[\w.-]*\w)?)*$/
 
 const defaults = (folders) => ({
   folders,
+  blockShellWrites: true,
   testCommand: 'pytest',
   skip: { files: ['**/*.md'], exclude: folders.map((folder) => `**/${folder}/**`) },
 })
@@ -53,6 +54,7 @@ export function parseConfig(text) {
   const base = defaults(folders)
   onlyKeys(skip, Object.keys(base.skip), 'skip')
   const config = { ...base, ...given, skip: { ...base.skip, ...skip } }
+  demand(typeof config.blockShellWrites === 'boolean', 'blockShellWrites must be true or false')
   demand(isText(config.testCommand), 'testCommand must be a text')
   for (const [key, value] of Object.entries(config.skip)) {
     demand(isTexts(value), `skip.${key} must be a list of patterns`)

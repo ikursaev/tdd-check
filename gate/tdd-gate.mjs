@@ -99,7 +99,7 @@ async function reasonOf(check) {
 
 async function brokenRule(command) {
   const config = readConfig(project)
-  const broken = forbiddenCommands(config.folders).find(({ match }) => match.test(command))
+  const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
   return broken?.reason ?? commitRefusal(command, history, project, config)
 }
 

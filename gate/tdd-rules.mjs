@@ -63,10 +63,11 @@ const RULES = [
 ]
 
 /**
- * The rules for the checked folders. Of `packages/api/src` they look for `src`, because a command can reach the
- * folder by a relative path.
+ * The rules for the project's settings, none when it lets shell commands write. Of `packages/api/src` they look for
+ * `src`, because a command can reach the folder by a relative path.
  */
-export function forbiddenCommands(folders) {
+export function forbiddenCommands({ folders, blockShellWrites }) {
+  if (!blockShellWrites) return []
   const names = [...new Set(folders.map((folder) => folder.split('/').at(-1).replaceAll('.', '\\.')))].join('|')
   const listed = (end, word) => folders.map((folder) => folder + end).join(` ${word} `)
   return RULES.map(({ match, reason }) => ({

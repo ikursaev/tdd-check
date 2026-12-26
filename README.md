@@ -33,6 +33,7 @@ Commit the copied folder and the settings. They are plain files, so every git wo
 ```json
 {
   "folders": ["src", "tests"],
+  "blockShellWrites": true,
   "testCommand": "pytest",
   "skip": {
     "files": ["**/*.md"],
@@ -42,6 +43,7 @@ Commit the copied folder and the settings. They are plain files, so every git wo
 ```
 
 - `folders`: the checked folders, as plain paths from the top of the checkout (`packages/api/src`). Patterns aren't allowed, because the shell rules look for each folder's last name (`src`) in the command. Name the test folder too.
+- `blockShellWrites`: `false` lets shell commands write into the checked folders. Nothing checks such a write, and it doesn't count as one that needs a test run before a commit. Writes by Write and Edit are still checked.
 - `testCommand`: the command that runs the tests, found as words in a shell command.
 - `skip`: a write needs no test run before a commit when it matches `files` and none of `exclude`. Without `exclude`, each checked folder is one. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run. It never switches off the check of a write in a checked folder.
 

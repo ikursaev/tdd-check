@@ -210,6 +210,18 @@ test('tdd.config.json sets the checked folders', () => {
   assert.equal(commit(project, [PYTEST, wrote(project, 'src/a.md')]), null)
 })
 
+test('blockShellWrites: false lets shell commands write, and changes no other check', () => {
+  const project = repository()
+  configure(project, { blockShellWrites: false })
+  for (const command of ['echo x > src/a.py', 'git apply build/x.diff', 'sed -i s/a/b/ src/a.py']) {
+    assert.equal(run(project, command), null, command)
+  }
+  assert.match(write(project, join(project, 'src/a.py')), /did not run/)
+  assert.notEqual(commit(project, [PYTEST, wrote(project, 'src/a.py')]), null)
+  configure(project, { blockShellWrites: true })
+  assert.notEqual(run(project, 'echo x > src/a.py'), null)
+})
+
 test('the shell check before Node finds the folders in any layout of the file', () => {
   const project = repository()
   const layouts = [
@@ -257,6 +269,7 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
     [{ skip: { files: '**/*.md' } }, /files must be a list/],
     [{ skip: null }, /skip must be an object/],
     [{ testCommand: ' ' }, /testCommand must be a text/],
+    [{ blockShellWrites: 'false' }, /blockShellWrites must be true or false/],
     [[], /must be an object/],
     [{ folders: [] }, /at least one folder/],
     [{ folders: 'src' }, /at least one folder/],
