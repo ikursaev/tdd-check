@@ -108,4 +108,4 @@ Neither looks at whether the tests passed. `gitHook` runs no tests; in a merge i
 - `usage/`: create it to log each model call's verdict and tokens. Logs may quote your code.
 
 ## Develop
-`npm ci && npm test` (needs `claude` and `uv`). `npm run rules` regenerates `hooks/rules.js` from the Probity tarball in `vendor/` (MIT, see `LICENSE`).
+`npm ci && npm test` (needs `claude` and `uv`). `npm run rules` regenerates `hooks/rules.js` from Probity (MIT, see `LICENSE`), a release linked in `package.json`.
