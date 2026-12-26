@@ -38,8 +38,8 @@ async function settle($, checkout, record, verdict) {
 
 /** Judges a pending record. `ran` resolves to whether the write changed the file. */
 function judge($, checkout, record, ran) {
-  const { id, file, agent, model, prompt } = record
-  const verdict = askModel($, { id, file, agent, checkout }, model, prompt)
+  const { id, file, agent } = record
+  const verdict = askModel($, { id, file, agent, checkout }, record)
   const work = async () => ((await ran) ? settle($, checkout, record, await verdict) : discard($, pendingPath(checkout, id)))
   // A record that stays behind blocks commits until somebody judges it.
   $.session.waitUntil(work().catch(() => {}), { label: 'TDD verdict' })
@@ -71,8 +71,9 @@ export async function runAndJudge($, e, { checkout, settings }, { before, after 
   }
   if (!needsModel(before, after)) return run()
   const [agent, session, at] = [e.agentId ?? null, await $.session.id(), await $.clock.now()]
-  const prompt = await promptFor($, e, base, after)
-  const record = { id: e.tool_use_id, at, file, before: base, covered, model: settings.model, prompt, agent, session }
+  const prompt = await promptFor($, e, settings, base, after)
+  const { model, effort } = settings
+  const record = { id: e.tool_use_id, at, file, before: base, covered, model, effort, prompt, agent, session }
   await save($, pendingPath(checkout, record.id), record)
   let ended
   judge($, checkout, record, new Promise((resolve) => (ended = resolve)))

@@ -1,8 +1,8 @@
 // Asks the model about a write. A verdict is { kind, reason }: `pass`, `violation`, or `unjudged` when none came.
 import { promptBlocks, readVerdict, recentEvents } from './prompt.js'
 
-// Enough for ten events, also when one reply holds many parallel calls.
-const MESSAGES = 60
+// An event takes two messages, and some messages hold none.
+const MESSAGES_PER_EVENT = 6
 const ATTEMPTS = 2
 const TIMEOUT = 60_000
 
@@ -17,10 +17,11 @@ export function amendOutput(id, change) {
 }
 
 /** The prompt for a write that turns `before` (null for a new file) into `after`, or null without the messages. */
-export async function promptFor($, e, before, after) {
-  const messages = await $.session.messages({ as: 'api', last: MESSAGES, ...(e.agentId && { agentId: e.agentId }) })
+export async function promptFor($, e, { maxEvents }, before, after) {
+  const last = maxEvents * MESSAGES_PER_EVENT
+  const messages = await $.session.messages({ as: 'api', last, ...(e.agentId && { agentId: e.agentId }) })
   if (!Array.isArray(messages)) return null
-  return promptBlocks(recentEvents(messages, e.tool_use_id, outputs), before, e.file_path, after)
+  return promptBlocks(recentEvents(messages, e.tool_use_id, outputs, maxEvents), before, e.file_path, after)
 }
 
 /** While <checkout>/.tdd/usage/ exists, each model call's verdict and token usage go to a file there. */
@@ -35,13 +36,16 @@ async function logUsage($, { id, file, agent, checkout }, attempt, verdict, repl
   }
 }
 
-/** The model's verdict. `call` names the write for the usage log: { id, file, agent, checkout }. */
-export async function askModel($, call, model, prompt) {
+/**
+ * The model's verdict. `call` names the write for the usage log: { id, file, agent, checkout }. Without an `effort` the
+ * model takes its own.
+ */
+export async function askModel($, call, { model, effort, prompt }) {
   if (prompt === null) return { kind: 'unjudged', reason: "the session's messages can't be read" }
   let why
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     try {
-      const reply = await $.model.complete({ model, prompt, timeoutMs: TIMEOUT })
+      const reply = await $.model.complete({ model, prompt, timeoutMs: TIMEOUT, ...(effort && { effort }) })
       const verdict = reply.isAnswered ? readVerdict(reply.text) : null
       await logUsage($, call, attempt, verdict, reply)
       if (verdict) return verdict

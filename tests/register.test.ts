@@ -28,16 +28,20 @@ test('a pass leaves a marker that names the file, then the write runs', async ($
   expect(seen.ran).toBe(1)
 })
 
-test('an import edit and a single new test pass without the model', async ($, on) => {
+test('an import edit passes without the model, a single new test only with fastPath', async ($, on) => {
   const seen = session(on, () => answer('{"kind":"violation","reason":"asked"}'))
   await $.tool.call(edit('import os\n', 'import os\nimport sys\n'))
-  await $.tool.call(edit('LIMIT = 3\n', 'LIMIT = 3\n\n\ndef test_a():\n    assert LIMIT == 4\n'))
   expect(seen.prompts.length).toBe(0)
+  const newTest = edit('LIMIT = 3\n', 'LIMIT = 3\n\n\ndef test_a():\n    assert LIMIT == 4\n')
+  expect((await $.tool.call(newTest)).deny).toBe('TDD check: asked')
+  seen.files['/repo/tdd.config.json'] = '{"judgeInBackground": false, "fastPath": true}'
+  await $.tool.call(newTest)
+  expect(seen.prompts.length).toBe(1)
   expect(markers(seen).length).toBe(2)
 })
 
 test('an import edit and a single new test pass in JavaScript too, a test only in a test file', async ($, on) => {
-  const seen = session(on, () => PASS, { newTests: { run: false } })
+  const seen = session(on, () => PASS, { fastPath: true, newTests: { run: false } })
   seen.files['/repo/src/a.js'] = "import os from 'node:os'\n"
   seen.files['/repo/src/a.test.js'] = "import { it } from 'vitest'\n"
   await $.tool.call(edit("'node:os'\n", "'node:os'\nimport fs from 'node:fs'\n", '/repo/src/a.js'))
@@ -116,6 +120,31 @@ test('tdd.config.json sets the model and the files the mod leaves alone', async 
   await $.tool.call({ tool: 'Write', file_path: '/repo/src/gen/main.py', content: 'x = 1\n' })
   expect(seen.models).toEqual(['sonnet'])
   expect(seen.ran).toBe(2)
+})
+
+test('tdd.config.json sets the effort of the judge, before a write and in the background, and none by default', async ($, on) => {
+  const seen = session(on, () => PASS, {})
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  expect(seen.efforts).toEqual(['none'])
+  seen.files['/repo/tdd.config.json'] = '{"judgeInBackground": false, "effort": "low"}'
+  await $.tool.call(edit('LIMIT = 4', 'LIMIT = 5'))
+  seen.files['/repo/tdd.config.json'] = '{"effort": "max"}'
+  await $.tool.call(edit('LIMIT = 5', 'LIMIT = 6'))
+  for (let i = 0; i < 400 && seen.efforts.length < 3; i += 1) await new Promise((done) => setTimeout(done, 2))
+  expect(seen.efforts).toEqual(['none', 'low', 'max'])
+})
+
+test('tdd.config.json sets how much of the session the judge reads, the last ten events by default', async ($, on) => {
+  const seen = session(on, () => PASS)
+  seen.messages = Array.from({ length: 60 }, (_, i) => [
+    { role: 'assistant', content: [{ type: 'tool_use', id: `r${i}`, name: 'Read', input: { n: i } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: `r${i}`, content: 'x' }] },
+  ]).flat()
+  for (const [i, maxEvents] of [undefined, 3, 50].entries()) {
+    seen.files['/repo/tdd.config.json'] = JSON.stringify({ judgeInBackground: false, maxEvents })
+    await $.tool.call(edit(`LIMIT = ${i + 3}`, `LIMIT = ${i + 4}`))
+  }
+  expect(seen.prompts.map((prompt) => prompt.split('Read({').length - 1)).toEqual([10, 3, 50])
 })
 
 test('while tdd.config.json is wrong, only the file itself can be written in the project', async ($, on) => {

@@ -12,6 +12,9 @@ const GONE = ['commitCheck', 'blockShellWrites', 'compareShellWrites', 'shellWri
 const DEFAULTS = {
   folders: ['src', 'tests'],
   model: 'opus',
+  effort: null,
+  maxEvents: 10,
+  fastPath: false,
   judgeInBackground: true,
   newTests: { run: true, command: 'pytest -q', jsCommand: null, seconds: 60 },
   skip: { files: ['**/*.md'], exclude: [] },
@@ -59,7 +62,12 @@ export function parseConfig(text) {
   const config = filled(given, DEFAULTS, CONFIG)
   config.newTests = filled(config.newTests, DEFAULTS.newTests, 'newTests')
   config.skip = filled(config.skip, DEFAULTS.skip, 'skip')
-  const { folders, model, judgeInBackground, newTests, skip } = config
+  const { folders, model, effort, maxEvents, fastPath, judgeInBackground, newTests, skip } = config
+  const isCount = Number.isInteger(maxEvents) && maxEvents >= 1 && maxEvents <= 100
+  demand(isCount, 'maxEvents must be a whole number from 1 to 100')
+  // The levels that Claude Code's model calls take.
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
+  demand(effort === null || efforts.includes(effort), `effort must be ${efforts.join(', ')}, or null for the model's own`)
   demand(isTexts(folders) && folders.length > 0, 'folders must be a list of at least one folder')
   const odd = folders.find((folder) => !FOLDER.test(folder))
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
@@ -69,6 +77,7 @@ export function parseConfig(text) {
   const { seconds } = newTests
   demand(typeof seconds === 'number' && seconds >= 1 && seconds <= 600, 'newTests.seconds must be a number from 1 to 600')
   const switches = {
+    fastPath,
     judgeInBackground,
     'newTests.run': newTests.run,
   }

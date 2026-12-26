@@ -298,11 +298,13 @@ test('a new JavaScript test is run and recorded after the command that wrote it,
   await quiet()
   assert.match(world.told.join(), /^TDD check ran adds \(exit 1\):\n[^]*wrong/)
   assert.equal(readFileSync(join(main, '.tdd/ran/tests/a.test.mjs'), 'utf8').trim(), sh('git hash-object tests/a.test.mjs').stdout.trim())
-  assert.deepEqual(world.judged, [])
+  assert.deepEqual(world.judged, ['tests/a.test.mjs'])
   world.told = []
+  configure({ fastPath: true })
   await bash(`${add('b')}; npm test || true`)
   await quiet()
-  assert.deepEqual(world.told, [])
+  assert.deepEqual([world.told, world.judged], [[], ['tests/a.test.mjs']])
+  configure()
 })
 
 test('more files than are judged for one command hold back their commit until most are undone', async () => {

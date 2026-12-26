@@ -18,7 +18,7 @@ Both use the same TDD rules, and both read the session to see whether a failing 
 | A write | Runs at once, judged meanwhile. A refused one must be undone (`judgeInBackground: false` judges first) | Judged first. A refused one never runs |
 | Files changed by shell commands | Judged like a write | Not judged by the TDD rule. Command patterns can block them |
 | New tests | Python, JavaScript, TypeScript: run at once, the agent and the judge see the result | The agent runs them |
-| Passes without the model | Python, JavaScript, TypeScript: imports, comments, deletions, one new test | Optional fast path for a new test: JavaScript, TypeScript, Python, C#, Ruby, PHP |
+| Passes without the model | Python, JavaScript, TypeScript: imports, comments, deletions. One new test with `fastPath` | Optional fast path for a new test: JavaScript, TypeScript, Python, C#, Ruby, PHP |
 | Commits | A git hook, also for commits from scripts: no refused or unjudged writes, and Claude's changed test files have run (pytest, Vitest, Jest, `node --test`) | Optional rule on the agent's commands: another command must have run before |
 | Judge | Claude, the model you choose | Your agent's own login, or your own validator |
 | Settings | `tdd.config.json`, optional | `probity.config.ts`, required |
@@ -46,7 +46,7 @@ To remove it, uninstall the plugin. The commit check then does nothing any more;
 | Action | Rule |
 |---|---|
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
-| Same, Python, JavaScript or TypeScript: only imports, comments or deletions, or one new test | Passes without the model. In a file with JSX: only the imports and comments at its top, or one new test. |
+| Same, Python, JavaScript or TypeScript: only imports, comments or deletions | Passes without the model. In a file with JSX: only the imports and comments at its top. With `fastPath`, one new test passes too. |
 | Any of these that adds a test, see [Test runners](#test-runners) | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. |
 | Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
@@ -86,6 +86,9 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 {
   "folders": ["src", "tests"],
   "model": "opus",
+  "effort": null,
+  "maxEvents": 10,
+  "fastPath": false,
   "judgeInBackground": true,
   "newTests": {
     "run": true,
@@ -102,6 +105,9 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 
 - `folders`: checked folders, tests included. Plain paths, no patterns.
 - `model`: judges the writes. A cheaper one is less careful.
+- `effort`: how hard it works on each: `low`, `medium`, `high`, `xhigh` or `max`. With `null` the model takes its own default, whatever the session's effort is.
+- `maxEvents`: how many of the session's last prompts and tool calls it reads with a write, from 1 to 100. Raise it when a failing test is often further back; more of them cost more tokens and can distract it.
+- `fastPath`: `true` passes a change that adds exactly one test without the model, in Python, JavaScript and TypeScript. Saves a call, but nobody then checks the test, what else the change holds, or whether the code before it still needed a cleanup.
 - `judgeInBackground`: see [Verdicts](#verdicts).
 - `newTests`: runs the tests that a write or a shell command adds, stopped after `seconds`. See [Test runners](#test-runners).
   - `command`: for Python, as `command <file> -k <names>`, in the checkout. One without `pytest` also turns off the rule that Python test files must have run before a commit.

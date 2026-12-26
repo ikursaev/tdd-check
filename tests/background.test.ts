@@ -162,8 +162,8 @@ test('a new test is run after the write, and its result goes to the agent and th
     { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'created' }] },
   ]
   await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
-  await until(() => seen.prompts.length === 1)
-  expect(seen.prompts[0].includes('created\nTDD check ran test_one (exit 1):\n1 failed')).toBe(true)
+  await until(() => seen.prompts.length === 2)
+  expect(seen.prompts[1].includes('created\nTDD check ran test_one (exit 1):\n1 failed')).toBe(true)
 })
 
 test('only new tests are run, and none when newTests.run is false or the write failed', async ($, on) => {

@@ -18,10 +18,10 @@ const outputText = (content) =>
     : (content ?? []).flatMap((block) => (typeof block.text === 'string' ? [block.text] : [])).join('\n')
 
 /**
- * The session's recent prompts and tool calls, oldest first, without the call being judged. `changes` may hold, by a
- * call's id, a function that corrects its output.
+ * The session's last `max` prompts and tool calls, oldest first, without the call being judged. `changes` may hold, by
+ * a call's id, a function that corrects its output.
  */
-export function recentEvents(messages, currentId, changes = new Map()) {
+export function recentEvents(messages, currentId, changes = new Map(), max = MAX_EVENTS) {
   const events = []
   const calls = new Map()
   for (const { role, content } of messages) {
@@ -40,7 +40,7 @@ export function recentEvents(messages, currentId, changes = new Map()) {
       }
     }
   }
-  return events.slice(-MAX_EVENTS)
+  return events.slice(-max)
 }
 
 const formatEvent = (event) =>

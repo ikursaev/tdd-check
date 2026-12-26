@@ -7,6 +7,7 @@ type Session = {
   files: Files
   prompts: string[]
   models: unknown[]
+  efforts: unknown[]
   told: { agentId?: string; text: string }[]
   commands: string[][]
   folders: (string | undefined)[]
@@ -49,7 +50,7 @@ function stubFiles(on: On, files: Files) {
 
 function stubSession(on: On, seen: Session, reply: (attempt: number) => ModelReply | Promise<ModelReply>) {
   on('session.id', () => ({ value: 's1' }))
-  on('session.messages', () => ({ value: seen.messages as never }))
+  on('session.messages', ($, e) => ({ value: seen.messages.slice(-(e.last ?? seen.messages.length)) as never }))
   on('session.waitUntil', () => ({ value: undefined }))
   on('session.append', ($, e, next) => {
     const [block] = e.message.content as { text: string }[]
@@ -60,6 +61,7 @@ function stubSession(on: On, seen: Session, reply: (attempt: number) => ModelRep
   on('model.complete', ($, e) => {
     seen.prompts.push(typeof e.prompt === 'string' ? e.prompt : (e.prompt as { text: string }[]).map(({ text }) => text).join(''))
     seen.models.push(e.model)
+    seen.efforts.push('effort' in e ? e.effort : 'none')
     return reply(seen.prompts.length)
   })
   on('process.run', ($, e) => {
@@ -98,6 +100,7 @@ export function session(on: On, reply: (attempt: number) => ModelReply | Promise
     },
     prompts: [],
     models: [],
+    efforts: [],
     told: [],
     commands: [],
     folders: [],
