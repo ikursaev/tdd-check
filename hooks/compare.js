@@ -1,5 +1,5 @@
 // Finds what a shell command wrote by comparing the checked folders before and after it, and has that judged like any
-// other write (compareShellWrites). The command's text decides only which checkouts are compared.
+// other write (shellWrites). The command's text decides only which checkouts are compared.
 //
 // A snapshot is a git tree of the checked folders, made with an index and an object store of the check's own. The one
 // after the command is taken while the agent goes on; the mod's next call waits for it. In <checkout>/.tdd:

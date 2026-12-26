@@ -221,6 +221,16 @@ test('text rules hold for what goes on after the call', async () => {
   assert.deepEqual(running(), [])
 })
 
+test('shellWrites: refuse stops a command by its text, allow judges nothing', async () => {
+  configure({ shellWrites: 'refuse' })
+  assert.match((await bash('echo "x = 1" >> src/a.py')).refused, /Edit\/Write/)
+  configure({ shellWrites: 'allow' })
+  assert.equal((await bash('echo "x = 1" >> src/a.py')).status, 0)
+  await quiet()
+  assert.deepEqual(world.judged, [])
+  configure()
+})
+
 test('a command that writes and commits is refused at the commit', async () => {
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
   await quiet()

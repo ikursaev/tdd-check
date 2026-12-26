@@ -7,7 +7,7 @@ import { forbiddenCommands } from '../gate/tdd-rules.mjs'
 const TEXT = readFileSync(new URL('../gate/tdd-rules.mjs', import.meta.url), 'utf8')
 
 test('the default folders leave every pattern and reason as written', () => {
-  const rules = forbiddenCommands({ folders: ['src', 'tests'], blockShellWrites: true })
+  const rules = forbiddenCommands({ folders: ['src', 'tests'], shellWrites: 'refuse' })
   assert.equal(rules.length, 7)
   for (const { match, reason } of rules) {
     assert.ok(TEXT.includes(`${match}`), `${match}`)
@@ -16,7 +16,7 @@ test('the default folders leave every pattern and reason as written', () => {
 })
 
 test('other folders leave no trace of the default ones', () => {
-  for (const { match, reason } of forbiddenCommands({ folders: ['lib', 'a/spec'], blockShellWrites: true })) {
+  for (const { match, reason } of forbiddenCommands({ folders: ['lib', 'a/spec'], shellWrites: 'refuse' })) {
     assert.doesNotMatch(`${match} ${reason}`, /\bsrc\b|\btests\b/)
   }
 })
