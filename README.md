@@ -1,35 +1,38 @@
 # probity-claude-mod
 
-A Claude Code mod (a plugin whose code runs inside the session) that applies [Probity](https://github.com/nizos/probity)'s TDD check to Claude's writes, with Probity's own prompt. It replaces a separate `claude` process per write. Probity's command hook stays installed as the backstop.
+Test-driven development for Claude Code: it checks each write Claude makes and refuses production code that no failing test asked for. The rules and the prompt are [Probity](https://github.com/nizos/probity)'s; Probity itself isn't needed.
 
-## What it does
-For each Write or Edit of a `.py` file under `src/` or `tests/` in a checkout that has a `probity.config.ts`:
-1. A write that only deletes lines, changes imports or changes comments passes without a model (`hooks/mechanical.js`). So does one that adds exactly one test.
-2. Any other write goes to the model. A violation refuses the write.
-3. A pass writes a marker, `<project>/build/tdd-check/<tool_use_id>`, that holds the file's path.
-
-If it can't decide (an API error, no clear verdict, a path it doesn't handle) it leaves no marker and lets the call go on to the command hook.
-
-## What the project must do
-The project's Probity hook must run on the same calls, and:
-- let a write through only when its marker exists and names the same file, and delete the marker;
-- run the whole check when there is no marker.
-
-This is what enforces the check: Claude Code skips a mod that fails to load and carries on, and it has no setting that makes a mod required.
-
-While `<project>/build/probity-usage/` exists, each model call's verdict and token usage goes to a file there.
+It has two parts:
+- **The mod** (`hooks/`), a plugin whose code runs inside the session, judges each write.
+- **The gate** (`gate/`), a command hook, refuses a write the mod did not pass. Claude Code skips a mod that fails to load and carries on, and it has no setting that makes a mod required.
 
 ## Install
-1. `npm pack` here, put the tarball in the project's `vendor/`, and add it as a dev dependency (`file:vendor/probity-claude-mod-<version>.tgz`).
-2. Link it where Claude Code looks for plugins: `ln -s ../../node_modules/probity-claude-mod .claude/skills/tdd-check`.
+You need Node 22 or newer and bash.
 
-Claude Code loads it only in a folder the user has trusted, from the next session on.
+    node install.mjs <project>
 
-`import { isMechanicalEdit } from 'probity-claude-mod/mechanical'` gives a `probity.config.ts` the same no-model check for other agents.
+It copies both parts into `<project>/.claude/skills/tdd-check`, shows the two entries the gate needs in `<project>/.claude/settings.json` and asks before it adds them. Run it again to update. Then start a new Claude Code session in the project, or run `/reload-plugins`. Claude Code loads the mod only in a folder you have trusted.
+
+The gate's entries belong in the project's settings, not in the plugin: a plugin that doesn't load would take its own gate along.
+
+Commit the copied folder and the settings. They are plain files, so every git worktree has them too. Don't edit the copy: the installer prints a digest of its files, which a check of yours can pin.
+
+## What it checks
+**Writes** (Write and Edit) to files under `src/` or `tests/` at the top of the project or of any of its git worktrees:
+1. A Python write that only deletes lines, changes imports or changes comments passes without a model. So does one that adds exactly one test.
+2. Any other write goes to the model (Opus), which passes or refuses it. A failed call is tried once more.
+3. A write that can't be judged is refused, with the reason.
+
+**Shell commands** (`gate/tdd-rules.mjs`): one that would write into `src/` or `tests/` is refused, because the mod sees only Write and Edit. The rules read the command's text, so a command that merely quotes such a write is refused too. `git commit` is refused until pytest has run after the last write that isn't documentation. A command that starts with `cd <absolute folder> &&` out of the project isn't checked.
+
+Any failure of the gate blocks the call. `disableAllHooks` turns everything off.
+
+## Files it writes
+`.tdd/` at the top of the checkout, which ignores itself in git:
+- `passed/<call>` is the marker of one passed write. The gate deletes it when it is used, and any older than a day.
+- `usage/`, when you create it, gets one file per model call with its verdict and token usage. They can hold quotes of your code.
 
 ## Develop
 `npm ci`, then `npm test` (needs the `claude` command).
 
-`hooks/rules.js` is Probity's rules text, copied by `npm run rules`, because a mod can import only its own files. After a Probity update replace the tarball in `vendor/`, run it again and release a new version. A project can run `node node_modules/probity-claude-mod/make-rules.mjs --check` to see that the copy matches the Probity it has installed.
-
-The rules text is Probity's, under its MIT license (`LICENSE`).
+`hooks/rules.js` is Probity's rules text, copied from the tarball in `vendor/` by `npm run rules`, because a mod can import only its own files. It is under Probity's MIT license (`LICENSE`).

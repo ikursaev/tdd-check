@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isMechanicalEdit } from 'probity-claude-mod/mechanical'
+import { isMechanicalEdit } from '../hooks/mechanical.js'
 
 const BASE = `import os
 from a import (

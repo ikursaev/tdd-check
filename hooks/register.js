@@ -1,29 +1,26 @@
 // The TDD check of Claude's writes to src/ and tests/, inside Claude Code (README.md).
 //
-// It only refuses or vouches. A vouched write leaves a marker named after its tool_use_id, and the
-// project's Probity hook, which runs after this, lets a write with a marker through. Without one the hook
-// runs the whole check itself. So a mod that didn't load, failed, or couldn't decide never lets a write pass.
+// It decides every such write: it refuses it, or leaves a marker named after the call and lets it run. A
+// write it can't judge is refused too. The project's gate, a command hook that runs after this, refuses a
+// write without a marker, so a mod that didn't load or failed never lets one pass.
+import { checkoutOf } from './checkout.js'
 import { codeLines, isMechanicalEdit } from './mechanical.js'
 import { promptBlocks, readVerdict, recentEvents } from './prompt.js'
 
 const MODEL = 'opus'
 // Enough for ten events, also when one reply holds many parallel calls.
 const MESSAGES = 60
+const ATTEMPTS = 2
 const PASS = { kind: 'pass', reason: '' }
 
 const toLF = (text) => text.replaceAll('\r\n', '\n')
 
-/** The checkout whose src/ or tests/ holds the file, or null. */
-async function checkoutOf($, path) {
-  if (!path.startsWith('/') || /\/\.{1,2}\//.test(path)) return null
-  for (const { index } of path.matchAll(/\/(?=(?:src|tests)\/)/g)) {
-    const root = path.slice(0, index)
-    if (await $.fs.exists(`${root}/probity.config.ts`)) return root
-  }
-  return null
-}
+const unjudged = (why) => ({
+  kind: 'violation',
+  reason: `this write could not be judged: ${why}. Send the same call again; if that fails too, stop and report it.`,
+})
 
-/** The file's text after the call, or null when the call itself would fail. */
+/** The file's text after the call, or null when its old_string doesn't name one place in the file. */
 function textAfter(e, before) {
   if (e.tool === 'Write') return e.content
   if (before === null || !e.old_string) return null
@@ -32,52 +29,65 @@ function textAfter(e, before) {
   return parts.join(toLF(e.new_string))
 }
 
-function addsOneTest(before, after) {
+function addsOneTest(path, before, after) {
+  if (!path.endsWith('.py')) return false
   const count = (lines) => lines.filter((line) => /^\s*def test_/.test(line)).length
   const old = codeLines(before)
   const now = codeLines(after)
   return old !== null && now !== null && count(now) - count(old) === 1
 }
 
-async function askModel($, e, before, after) {
+async function askModel($, e, checkout, before, after) {
   const messages = await $.session.messages({ as: 'api', last: MESSAGES, ...(e.agentId && { agentId: e.agentId }) })
-  if (!Array.isArray(messages)) return null
+  if (!Array.isArray(messages)) return unjudged("the session's messages can't be read")
   const prompt = promptBlocks(recentEvents(messages, e.tool_use_id), before, e.file_path, after)
-  const reply = await $.model.complete({ model: MODEL, prompt, timeoutMs: 60_000 })
-  const verdict = reply.isAnswered ? readVerdict(reply.text) : null
-  await logUsage($, e, verdict, reply)
-  return verdict
+  let why
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    const reply = await $.model.complete({ model: MODEL, prompt, timeoutMs: 60_000 })
+    const verdict = reply.isAnswered ? readVerdict(reply.text) : null
+    await logUsage($, e, checkout, attempt, verdict, reply)
+    if (verdict) return verdict
+    why = reply.isAnswered ? 'the model gave no verdict' : `the model call failed (${reply.error ?? reply.reason})`
+  }
+  return unjudged(why)
 }
 
-/** While <project>/build/probity-usage/ exists, each model call's verdict and token usage go to a file there. */
-async function logUsage($, e, verdict, reply) {
+/** While <checkout>/.tdd/usage/ exists, each model call's verdict and token usage go to a file there. */
+async function logUsage($, e, checkout, attempt, verdict, reply) {
   try {
-    const folder = `${await $.session.root()}/build/probity-usage`
+    const folder = `${checkout}/.tdd/usage`
     if (!(await $.fs.exists(folder))) return
     const { usage, model, reason } = reply
     const entry = { tool: e.tool, file: e.file_path, agent: e.agentId, verdict, model, usage, failed: reason }
-    await $.fs.write(`${folder}/claude-mod-${e.tool_use_id}.json`, JSON.stringify(entry))
+    await $.fs.write(`${folder}/${e.tool_use_id}-${attempt}.json`, JSON.stringify(entry))
   } catch {
     // Measuring never changes a check.
   }
 }
 
-/** A verdict, or null to leave the decision to the settings hook. */
-async function judge($, e) {
-  if (!e.file_path.endsWith('.py') || (await checkoutOf($, e.file_path)) === null) return null
+async function judge($, e, checkout) {
   const before = (await $.fs.exists(e.file_path)) ? await $.fs.read(e.file_path) : null
   const after = textAfter(e, before)
-  if (after === null) return null
-  if (isMechanicalEdit(e.file_path, before ?? '', after) || addsOneTest(before ?? '', after)) return PASS
-  return askModel($, e, before, after)
+  if (after === null) {
+    return { kind: 'violation', reason: 'old_string must match exactly one place in the file. Read the file again and copy the text; use Write for a new file.' }
+  }
+  if (isMechanicalEdit(e.file_path, before ?? '', after) || addsOneTest(e.file_path, before ?? '', after)) return PASS
+  return askModel($, e, checkout, before, after)
+}
+
+/** The folder ignores itself, so the project's own .gitignore needs no entry. */
+async function leaveMarker($, e, checkout) {
+  const ignore = `${checkout}/.tdd/.gitignore`
+  if (!(await $.fs.exists(ignore))) await $.fs.write(ignore, '*\n')
+  await $.fs.write(`${checkout}/.tdd/passed/${e.tool_use_id}`, `${e.file_path}\n`)
 }
 
 async function check($, e, next) {
-  const verdict = await judge($, e)
-  if (verdict?.kind === 'violation') return { deny: `Probity: ${verdict.reason}` }
-  if (verdict?.kind === 'pass') {
-    await $.fs.write(`${await $.session.root()}/build/tdd-check/${e.tool_use_id}`, `${e.file_path}\n`)
-  }
+  const checkout = await checkoutOf($, e.file_path)
+  if (checkout === null) return next(e)
+  const verdict = await judge($, e, checkout).catch((error) => unjudged(error?.message ?? String(error)))
+  if (verdict.kind !== 'pass') return { deny: `TDD check: ${verdict.reason}` }
+  await leaveMarker($, e, checkout)
   return next(e)
 }
 
