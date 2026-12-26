@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { runHook, startSession } from './plugin.mjs'
+import { runHook } from './plugin.mjs'
 
 const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'tdd-gate-')))
 const git = (cwd, ...args) =>
@@ -135,43 +135,7 @@ test('the shell check before Node lets no broken rule through', () => {
   for (const command of commands) assert.notEqual(run(project, command), null, command)
 })
 
-const use = (name, input) =>
-  JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name, input }] } })
-const TEXT = JSON.stringify({ type: 'user', message: { content: 'say "tool_use"' } })
-const PYTEST = use('Bash', { command: 'uv run pytest tests/test_a.py' })
-
-function transcript(path, lines) {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, `${lines.join('\n')}\n`)
-  return path
-}
-
-const wrote = (project, path) => use('Write', { file_path: join(project, path), content: 'x' })
 const configure = (project, config) => writeFileSync(join(project, 'tdd.config.json'), JSON.stringify(config))
-
-/** The gate's reason for refusing a commit after these transcript lines, or null. */
-const commit = (project, lines) =>
-  run(project, 'git commit -m x', { transcript_path: transcript(join(folder(), 't.jsonl'), lines) })
-
-test('a commit needs a test run after the last write that is not documentation', () => {
-  const project = repository()
-  assert.match(commit(project, [TEXT]), /Run the tests \(pytest\) in this session/)
-  assert.equal(commit(project, [wrote(project, 'src/a.py'), PYTEST, TEXT]), null)
-  assert.match(commit(project, [PYTEST, wrote(project, 'src/a.py')]), /after the last write to .*src\/a\.py/)
-  assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.toml'), wrote(project, 'a.md')]), null)
-  for (const path of ['a.md', 'src/a.md', '.claude/skills/b/a.md']) {
-    assert.equal(commit(project, [wrote(project, path)]), null, path)
-  }
-})
-
-test('a write outside the project needs no test run, one in its other worktree does', () => {
-  const project = repository()
-  const worktree = join(folder(), 'w')
-  git(project, 'worktree', 'add', '-q', worktree)
-  assert.equal(commit(project, [PYTEST, wrote(folder(), 'src/a.py')]), null)
-  assert.notEqual(commit(project, [PYTEST, wrote(worktree, 'src/a.py')]), null)
-  assert.equal(commit(project, [PYTEST, wrote(worktree, 'docs/a.md')]), null)
-})
 
 test('tdd.config.json sets the checked folders', () => {
   const project = repository()
@@ -192,19 +156,16 @@ test('tdd.config.json sets the checked folders', () => {
   }
 })
 
-test('a skipped file needs neither a marker nor a test run, unless it is excluded', () => {
+test('a skipped file needs no marker, unless it is excluded', () => {
   const project = repository()
   assert.equal(write(project, join(project, 'src/a.md')), null)
   configure(project, { skip: { files: ['src/gen/**', '**/*.md'], exclude: ['**/tests/**', 'src/gen/main.py'] } })
   for (const path of ['src/gen/a.py', 'src/.b/a.md']) {
     assert.equal(write(project, join(project, path)), null, path)
-    assert.equal(commit(project, [PYTEST, wrote(project, path)]), null, path)
   }
   for (const path of ['src/a.py', 'src/gen/main.py', 'tests/a.md']) {
     assert.match(write(project, join(project, path)), /did not run/, path)
-    assert.notEqual(commit(project, [PYTEST, wrote(project, path)]), null, path)
   }
-  assert.notEqual(commit(project, [PYTEST, wrote(project, '.c/tests/a.md')]), null)
 })
 
 test('blockShellWrites: false lets shell commands write, and changes no other check', () => {
@@ -214,7 +175,6 @@ test('blockShellWrites: false lets shell commands write, and changes no other ch
     assert.equal(run(project, command), null, command)
   }
   assert.match(write(project, join(project, 'src/a.py')), /did not run/)
-  assert.notEqual(commit(project, [PYTEST, wrote(project, 'src/a.py')]), null)
   configure(project, { blockShellWrites: true })
   assert.notEqual(run(project, 'echo x > src/a.py'), null)
 })
@@ -235,40 +195,20 @@ test('the shell check before Node finds the folders in any layout of the file', 
   assert.match(run(project, 'echo x > src/a.py'), /Edit\/Write/)
 })
 
-test('tdd.config.json sets the test command and the files that need no test run', () => {
-  const project = repository()
-  const files = ['**/*.md', '.claude/settings*.json']
-  configure(project, { commitCheck: { testCommand: 'npm test' }, skip: { files, exclude: ['docs/spec.md'] } })
-  const tests = use('Bash', { command: 'CI=1 npm  test -- a' })
-  for (const path of ['src/a.md', '.claude/settings.json', '.claude/settings.local.json', 'docs/b/spec.md']) {
-    assert.equal(commit(project, [tests, wrote(project, path)]), null, path)
-  }
-  for (const path of ['docs/spec.md', '.claude/settings/a.json', 'b/.claude/settings.json', 'a.mdx', 'xmd']) {
-    assert.match(commit(project, [tests, wrote(project, path)]), /npm test/, path)
-  }
-  assert.notEqual(commit(project, [PYTEST]), null)
-  assert.notEqual(commit(project, [use('Bash', { command: 'git commit -m "npm test"' })]), null)
-})
-
 test('a key left out of tdd.config.json keeps its default', () => {
   const project = repository()
   configure(project, { skip: { files: ['**/*.txt'] } })
-  assert.equal(commit(project, [PYTEST, wrote(project, 'a.txt')]), null)
-  assert.equal(commit(project, [PYTEST, wrote(project, 'src/a.txt')]), null)
-  assert.notEqual(commit(project, [PYTEST, wrote(project, 'a.md')]), null)
+  assert.equal(write(project, join(project, 'src/a.txt')), null)
+  assert.match(write(project, join(project, 'src/a.md')), /did not run/)
 })
 
 test('writes and guarded commands are refused while tdd.config.json is wrong', () => {
   const project = repository()
   const cases = [
     [{ testCommand: 'x' }, /unknown key "testCommand"/],
-    [{ commitCheck: { hook: true } }, /commitCheck has an unknown key "hook"/],
     [{ skip: { exclusions: [] } }, /unknown key "exclusions"/],
     [{ skip: { files: '**/*.md' } }, /files must be a list/],
     [{ skip: null }, /skip must be an object/],
-    [{ commitCheck: { testCommand: ' ' } }, /testCommand must be a text/],
-    [{ commitCheck: { session: 'no' } }, /session must be true or false/],
-    [{ commitCheck: true }, /commitCheck must be an object/],
     [{ model: '' }, /model must be a text/],
     [{ judgeInBackground: 1 }, /judgeInBackground must be true or false/],
     [{ newTests: { command: '' } }, /newTests\.command must be a text/],
@@ -284,34 +224,26 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
   ]
   for (const [config, reason] of cases) {
     configure(project, config)
-    assert.match(commit(project, [PYTEST]), reason)
+    assert.match(run(project, 'git commit -m x'), reason)
     assert.match(write(project, join(project, 'docs/a.md')), reason)
     assert.match(run(project, 'echo x > src/a.py'), reason)
   }
   writeFileSync(join(project, 'tdd.config.json'), '{')
-  assert.match(commit(project, [PYTEST]), /tdd\.config\.json can't be used/)
+  assert.match(run(project, 'git commit -m x'), /tdd\.config\.json can't be used/)
   assert.equal(run(project, 'git status'), null)
   assert.equal(write(project, join(project, 'tdd.config.json')), null)
   assert.equal(write(project, join(folder(), 'a.md')), null)
 })
 
-test('commitCheck.session: false lets a commit through', () => {
+test('a setting of 4.x is ignored', () => {
   const project = repository()
-  configure(project, { commitCheck: { session: false } })
-  assert.equal(commit(project, [PYTEST, wrote(project, 'src/a.py')]), null)
-  assert.equal(run(project, 'git commit --no-verify -m x'), null)
+  configure(project, { commitCheck: { session: true, gitHook: false, testCommand: 'npm test' } })
+  assert.equal(run(project, 'git commit -m x'), null)
+  assert.match(run(project, 'git commit --no-verify -m x'), /without --no-verify/)
 })
 
-/** A project whose commits a git hook checks. */
-function withGitHook() {
+test('no command may skip the git hook', () => {
   const project = repository()
-  configure(project, { commitCheck: { gitHook: true } })
-  startSession(project)
-  return project
-}
-
-test('with commitCheck.gitHook no command may skip the hook', () => {
-  const project = withGitHook()
   for (const command of ['git commit -m x', 'git commit --amend --no-edit', 'git log -n 3 && git commit -qam "x"']) {
     assert.equal(run(project, command), null, command)
   }
@@ -334,11 +266,18 @@ test('with commitCheck.gitHook no command may skip the hook', () => {
   for (const command of skipping) assert.match(run(project, command), /without --no-verify/, command)
 })
 
-test('where git does not run the hook, a commit is held to the session', () => {
+test('a commit is refused where git does not run the check, and the gate registers it when it is missing', () => {
   const project = repository()
-  configure(project, { commitCheck: { gitHook: true } })
-  assert.match(commit(project, [PYTEST, wrote(project, 'src/a.py')]), /Run the tests/)
-  assert.equal(commit(project, [wrote(project, 'src/a.py'), PYTEST]), null)
+  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  mkdirSync(join(project, 'bin'))
+  writeFileSync(join(project, 'bin/git'), `#!/bin/bash\n[[ " $* " != *" hook list "* ]] || exit 129\nexec ${real} "$@"\n`, { mode: 0o755 })
+  const call = { tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: project }
+  const env = { ...process.env, PATH: `${project}/bin:${process.env.PATH}` }
+  assert.match(runHook('PreToolUse', project, call, { tool: 'Bash', env }).stdout, /needs git 2\.54 or newer, and this is git version/)
+  assert.equal(run(folder(), 'git commit -m x'), null)
+  git(project, 'config', '--remove-section', 'hook.tdd-check')
+  assert.equal(run(project, 'git commit -m x'), null)
+  assert.match(execFileSync('git', ['hook', 'list', 'pre-commit'], { cwd: project, encoding: 'utf8' }), /tdd-check/)
 })
 
 test('the gate stands aside where the project starts one of its own', () => {
@@ -366,7 +305,7 @@ test('without the plugin nothing is refused, and with a gate that fails everythi
 })
 
 test('text that only names a commit or its options is no commit', () => {
-  const project = withGitHook()
+  const project = repository()
   const commands = [
     'git commit -m "say --no-verify and -n"',
     "git commit -F - <<'EOF'\nnever git commit --no-verify\nEOF",
@@ -381,113 +320,20 @@ test('text that only names a commit or its options is no commit', () => {
   }
 })
 
-test('with commitCheck.gitHook the hook answers for the writes, not the session', () => {
-  const project = withGitHook()
-  assert.equal(commit(project, [wrote(project, 'src/a.py')]), null)
-  put(join(project, 'src/a.py'), 'A = 2\n')
-  put(join(project, '.tdd/refused/src/a.py.json'), { entries: [{ id: 'w1', before: null, reason: 'no', session: 's1' }] })
-  assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
-})
-
-test('the gate asks for the verdicts in a worktree whose copy of the hook does not', () => {
-  const project = withGitHook()
-  const worktree = join(folder(), 'w')
-  git(project, 'worktree', 'add', '-q', worktree)
-  const entries = [{ id: 'w1', before: null, reason: 'no failing test', session: 's1' }]
-  for (const checkout of [project, worktree]) {
-    put(join(checkout, 'src/a.py'), 'A = 2\n')
-    put(join(checkout, '.tdd/refused/src/a.py.json'), { entries })
-  }
-  const check = join(worktree, '.claude/skills/tdd-check/gate/commit-check.mjs')
-  put(check, '// 4.0.2: only the test runs\n')
-  for (const command of [`cd ${worktree} && git commit -m x`, 'git -C "$W" commit -m x']) {
-    assert.match(run(project, command, { session_id: 's1' }), /undo or correct[^]*no failing test$/, command)
-  }
-  assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
-  put(check, "import './verdicts.mjs'\n")
-  assert.equal(run(project, `cd ${worktree} && git commit -m x`, { session_id: 's1' }), null)
-})
-
 const put = (path, data) => {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, typeof data === 'string' ? data : JSON.stringify(data))
 }
 
-/** A project where every commit may pass but for the verdicts, with one refused or pending write of src/a.py. */
+/** A project with one refused or pending write of src/a.py. */
 function withRecord(kind, more = {}) {
   const project = repository()
-  configure(project, { commitCheck: { session: false } })
   put(join(project, 'src/a.py'), 'A = 2\n')
   const record = { id: 'w1', at: Date.now(), before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1', ...more }
   if (kind === 'refused') put(join(project, '.tdd/refused/src/a.py.json'), { entries: [record] })
   else put(join(project, '.tdd/pending/w1.json'), { ...record, file: 'src/a.py' })
   return project
 }
-
-const REFUSED = /undo or correct these refused writes in a call of their own, then commit:\n- src\/a\.py: no failing test/
-
-test('a refused write holds commits back until its file has the earlier text', () => {
-  const project = withRecord('refused')
-  for (const command of ['git commit -m x', `git -C ${project} commit -m x`, `cd ${project}/src && git add -A && git commit -m x`]) {
-    assert.match(run(project, command, { session_id: 's2' }), REFUSED, command)
-  }
-  put(join(project, 'src/a.py'), 'A = 1\n')
-  assert.equal(run(project, 'git commit -m x'), null)
-  put(join(project, 'src/a.py'), 'A = 2\n')
-  assert.equal(run(project, 'git commit -m x'), null)
-})
-
-test('a refused write that somebody committed is over, and so is every one without judgeInBackground', () => {
-  const project = withRecord('refused')
-  configure(project, { commitCheck: { session: false }, judgeInBackground: false })
-  assert.equal(run(project, 'git commit -m x'), null)
-  configure(project, { commitCheck: { session: false } })
-  assert.match(run(project, 'git commit -m x'), REFUSED)
-  git(project, 'add', 'src/a.py')
-  git(project, 'commit', '-q', '-m', 'x')
-  assert.equal(run(project, 'git commit -m x'), null)
-})
-
-test('a commit elsewhere in the project is held only when its text does not tell where', () => {
-  const project = withRecord('refused')
-  const worktree = join(folder(), 'w')
-  git(project, 'worktree', 'add', '-q', worktree)
-  for (const command of [`cd ${worktree} && git commit -m x`, `git -C "${worktree}" commit -m x`, `cd ${worktree}; cd . && git add -A && git commit -m "a b"`]) {
-    assert.equal(run(project, command, { session_id: 's1' }), null, command)
-  }
-  assert.equal(run(project, 'git commit -m x', { cwd: worktree }), null)
-  for (const command of ['cd "$W" && git commit -m x', 'git -C $W commit -m x', `(cd ${worktree} && ls); git commit -m x`]) {
-    assert.match(run(project, command, { session_id: 's1' }), REFUSED, command)
-    assert.equal(run(project, command, { session_id: 's2' }), null, command)
-  }
-})
-
-test('a commit waits for a verdict', () => {
-  const project = withRecord('pending')
-  const later = (action) => spawn('bash', ['-c', `sleep 0.6; ${action}`], { cwd: project, stdio: 'ignore' })
-  later('rm .tdd/pending/w1.json')
-  const from = Date.now()
-  assert.equal(run(project, 'git commit -m x'), null)
-  assert.ok(Date.now() - from > 500)
-  const other = withRecord('pending')
-  const entries = JSON.stringify({ entries: [{ id: 'w1', before: 'A = 1\n', reason: 'no failing test' }] })
-  put(join(other, 'r.json'), entries)
-  spawn('bash', ['-c', 'sleep 0.6; mkdir -p .tdd/refused/src; mv r.json .tdd/refused/src/a.py.json; rm .tdd/pending/w1.json'], { cwd: other, stdio: 'ignore' })
-  assert.match(run(other, 'git commit -m x'), REFUSED)
-})
-
-test('a write that nobody judges holds commits back without a wait, unless it never ran', () => {
-  const cases = [
-    [{ failed: 'the model call failed (rate_limit)' }, /no verdict yet[^]*- src\/a\.py: the model call failed \(rate_limit\)/],
-    [{ at: Date.now() - 200_000 }, /no verdict yet[^]*- src\/a\.py: still being judged/],
-  ]
-  for (const [more, reason] of cases) {
-    const from = Date.now()
-    assert.match(run(withRecord('pending', more), 'git commit -m x'), reason)
-    assert.ok(Date.now() - from < 5000)
-  }
-  assert.equal(run(withRecord('pending', { before: 'A = 2\n' }), 'git commit -m x'), null)
-})
 
 function stop(project, more = {}) {
   const payload = { hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false, cwd: project, ...more }
@@ -504,7 +350,28 @@ test('the end of a turn tells an agent once of its own refused writes', () => {
   assert.equal(status, 2)
   assert.match(stderr, /Undo or correct each[^]*- src\/a\.py: no failing test/)
   assert.deepEqual(stop(project, { agent_id: 'a1' }), [0, ''])
-  assert.match(run(project, 'git commit -m x'), REFUSED)
+})
+
+test('a refused write is over once it is undone, committed by somebody or no longer judged in the background', () => {
+  const undone = withRecord('refused')
+  put(join(undone, 'src/a.py'), 'A = 1\n')
+  assert.deepEqual(stop(undone), [0, ''])
+  put(join(undone, 'src/a.py'), 'A = 2\n')
+  assert.deepEqual(stop(undone), [0, ''])
+  const project = withRecord('refused')
+  configure(project, { judgeInBackground: false })
+  assert.deepEqual(stop(project), [0, ''])
+  configure(project, {})
+  git(project, 'add', 'src/a.py')
+  git(project, 'commit', '-q', '-m', 'x')
+  assert.deepEqual(stop(project), [0, ''])
+})
+
+test('the end of a turn waits for a verdict', () => {
+  const project = withRecord('pending')
+  put(join(project, 'r.json'), { entries: [{ id: 'w1', before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1' }] })
+  spawn('bash', ['-c', 'sleep 0.6; mkdir -p .tdd/refused/src; mv r.json .tdd/refused/src/a.py.json; rm .tdd/pending/w1.json'], { cwd: project, stdio: 'ignore' })
+  assert.equal(stop(project)[0], 2)
 })
 
 test('a write without a verdict or a failure lets the turn end', () => {
@@ -512,14 +379,6 @@ test('a write without a verdict or a failure lets the turn end', () => {
   const project = withRecord('refused')
   writeFileSync(join(project, 'tdd.config.json'), '{')
   assert.notEqual(stop(project)[0], 2)
-})
-
-test("a subagent's commit is judged by its own transcript", () => {
-  const project = repository()
-  const transcript_path = transcript(join(folder(), 't.jsonl'), [PYTEST])
-  transcript(join(dirname(transcript_path), 't/subagents/agent-a1.jsonl'), [wrote(project, 'src/a.py')])
-  assert.equal(run(project, 'git commit -m x', { transcript_path }), null)
-  assert.notEqual(run(project, 'git commit -m x', { transcript_path, agent_id: 'a1' }), null)
 })
 
 test('a failure of the gate blocks the call', () => {

@@ -2,11 +2,11 @@
 // Stop and SubagentStop hook: an agent whose writes were refused after they ran hears of it before its turn ends.
 //
 // It waits for the verdicts on the agent's own writes and reports each refusal once, so no agent is held for ever: the
-// commit stays blocked by tdd-gate.mjs. Any failure here lets the turn end.
+// commit stays blocked by commit-check.mjs. Any failure here lets the turn end.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkoutsOf, hasOwnGate, readConfig } from './project.mjs'
-import { listed, verdictsIn } from './verdicts.mjs'
+import { listed, refusalsOf } from './verdicts.mjs'
 
 const payload = JSON.parse(readFileSync(0, 'utf8'))
 const project = process.env.CLAUDE_PROJECT_DIR || payload.cwd
@@ -26,7 +26,7 @@ function markTold(refused) {
 if (!payload.stop_hook_active && !hasOwnGate(project) && readConfig(project).judgeInBackground) {
   const agent = payload.agent_id ?? null
   const isOwn = (record) => record.session === payload.session_id && record.agent === agent && !record.told
-  const { refused } = await verdictsIn(checkoutsOf(project), isOwn)
+  const refused = await refusalsOf(checkoutsOf(project), isOwn)
   if (refused.length > 0) {
     markTold(refused)
     console.error(`TDD check: these writes ran, but are refused. Undo or correct each; no commit passes until then.\n${listed(refused)}`)

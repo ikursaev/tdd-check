@@ -26,7 +26,7 @@ Both use the same TDD rules, and both read the session to see whether a failing 
 Take Probity for other agents or rules beyond TDD. Don't run both on the same files: each write would be judged twice.
 
 ## Install
-Requires Node 22+ and bash.
+Requires git 2.54+, Node 22+ and bash.
 
     /plugin marketplace add ikursaev/tdd-check
     /plugin install tdd-check@tdd-check
@@ -70,7 +70,7 @@ The mod compares the checked folders before and after each command, so what a co
 - **Judged:** each file with a new text. Not deleted or moved files, texts that come from a commit, a merge or the stash, the agent's own edits meanwhile, and binary files.
 - **Many files:** when more than 10 need the model, none is judged. Their commit is refused until the command is undone or done in smaller steps.
 - **Which folders:** those of the checkout the command starts in, and of the worktrees it names.
-- **Write and commit in one command:** the git hook refuses the commit. Without `gitHook`, a command that names `git commit` keeps the text rules.
+- **Write and commit in one command:** the commit is refused.
 - **When the comparison fails:** before the command, the text rules hold. After it, a commit of what changed since is refused, and the next `git commit` that Claude runs compares again.
 
 The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background, commands that start a job (`&`, `setsid`, `nohup`), and with `compareShellWrites: false` or `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&`.
@@ -92,11 +92,6 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
   },
   "blockShellWrites": true,
   "compareShellWrites": true,
-  "commitCheck": {
-    "session": true,
-    "gitHook": false,
-    "testCommand": "pytest"
-  },
   "skip": {
     "files": ["**/*.md"],
     "exclude": []
@@ -107,39 +102,33 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 - `folders`: checked folders, tests included. Plain paths, no patterns.
 - `model`: judges the writes. A cheaper one is less careful.
 - `judgeInBackground`: see [Verdicts](#verdicts).
-- `newTests`: runs the tests that a write or a shell command adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`.
+- `newTests`: runs the tests that a write or a shell command adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`. A command without `pytest` also turns off the rule that test files must have run before a commit.
 - `blockShellWrites`: `false` allows shell writes to checked folders, unchecked.
 - `compareShellWrites`: see [Shell commands](#shell-commands). `false` leaves only the text rules.
-- `commitCheck`: see [Commits](#commits).
 - `skip`: files every check ignores, unless they match `exclude`. `*` stops at a slash, `**` doesn't. The text rules look at folders only.
+
+`commitCheck`, from 4.x, is ignored.
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
 ## Commits
-`commitCheck` has two rules, each `true` or `false`. With `gitHook`, Claude's commits are held to that one only.
+A git hook checks each commit, those from scripts included. It runs no tests.
 
-| | `gitHook` | `session` |
-|---|---|---|
-| Checked by | A git hook, in every commit | The gate, in Claude's commands that name `git commit` |
-| Tests | In Claude's commits: pytest ran each test file in the commit that holds a test, with the content being committed | Any run of `testCommand` after Claude's last write |
-| Verdicts | On the writes the commit holds | On all writes in that checkout. If the command doesn't show where it commits, on the session's own |
-| Applies to | Everyone who commits in the clone | Claude, without `gitHook` |
-| Set up by | The start of a session, once per clone | Nothing |
+- **Verdicts:** no write of Claude's that the commit holds is refused or without a verdict. Applies to everyone who commits in the clone.
+- **Tests:** pytest ran each Python test file in the commit that holds a test, with the content being committed. Whether the tests passed doesn't matter. Applies to the commands of Claude's sessions. Other test runners aren't known yet.
 
-Neither looks at whether the tests passed.
+In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
 
-`gitHook` runs no tests. It sees commits made by scripts too, and text that only mentions a commit never triggers it. In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
+The start of a session registers the hook in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorder of test runs on the `PYTHONPATH` of the session's commands, where pytest finds it. No file of the project changes. With a git older than 2.54, the session says so and Claude's commits are refused.
 
-The start of a session registers the check in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorder of test runs on the `PYTHONPATH` of the session's commands, where pytest finds it. No file of the project changes. Git must know `git hook list` with hooks from its settings (2.56 does); with an older one the session is told, and `session` holds instead.
-
-With `gitHook`, the gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook.*`. It ignores quoted text, but doesn't look into scripts.
+The gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook.*`. It ignores quoted text, but doesn't look into scripts.
 
 ## Files written
 `.tdd/` in each checkout, ignored by git:
 - `passed/`: one marker per passed write, deleted on use.
 - `pending/`: writes without a verdict, with the prompt for the model. Deleted once judged.
 - `refused/`: refused writes that still stand.
-- `ran/`: which content of each test file pytest last ran, with `gitHook`.
+- `ran/`: which content of each test file pytest last ran.
 - `running/`: the state before each shell command, deleted once its changes are known.
 - `compare/`: git's fingerprints of the checked folders, renewed daily.
 - `written/`: when each file was last judged.

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { JUDGE_LIFE } from '../hooks/records.js'
-import { commandsIn, isComparing } from './compared.mjs'
+import { isComparing } from './compared.mjs'
 
 // Less than the hooks' own time in ../hooks/hooks.json.
 const WAIT = 60_000
@@ -51,12 +51,6 @@ async function settled(checkouts, pending) {
   return pending()
 }
 
-/** Commands that have ended and whose writes nobody could judge, like pending records. */
-const leftIn = (checkout) =>
-  commandsIn(checkout)
-    .filter(({ ended, reason }) => ended !== null || reason !== undefined)
-    .map((command) => ({ ...command, agent: null, file: 'files that a shell command wrote', failed: command.reason ?? 'the comparison failed' }))
-
 /** The refused writes. Those of a file that is back to its earlier or its committed text are over and removed. */
 function refusedIn(checkout) {
   return refusalsIn(checkout).flatMap(([file, entries]) => {
@@ -69,21 +63,18 @@ function refusedIn(checkout) {
 }
 
 /**
- * The refused writes and those without a verdict in the checkouts, as { refused, unjudged }, once no judge is at work
- * on them any more or the time is up. `concerns` picks the records by their agent and session.
+ * The refused writes in the checkouts, once no judge is at work on them any more or the time is up. `concerns` picks the
+ * records by their agent and session.
  */
-export async function verdictsIn(checkouts, concerns) {
+export async function refusalsOf(checkouts, concerns) {
   // One that never ran doesn't count.
   const hasRun = (checkout) => ({ file, before }) => textOf(join(checkout, file)) !== before
-  const pending = () => checkouts.flatMap((checkout) => pendingIn(checkout).filter(hasRun(checkout))).filter(concerns)
-  // In this order: a verdict that comes in between shows up as a refusal.
-  const unjudged = await settled(checkouts, pending)
-  const left = checkouts.flatMap(leftIn).filter(concerns)
-  return { refused: checkouts.flatMap(refusedIn).filter(concerns), unjudged: [...unjudged, ...left] }
+  await settled(checkouts, () => checkouts.flatMap((checkout) => pendingIn(checkout).filter(hasRun(checkout))).filter(concerns))
+  return checkouts.flatMap(refusedIn).filter(concerns)
 }
 
 /**
- * The same for the writes that a commit in the checkout holds. `texts` maps each file it changes to a function that
+ * The refused writes that a commit in the checkout holds and those without a verdict, as { refused, unjudged }. `texts` maps each file it changes to a function that
  * gives its text there. The disk isn't asked, and no record is removed: pre-commit puts unstaged changes away meanwhile.
  */
 export async function verdictsOf(checkout, texts) {
@@ -95,10 +86,10 @@ export async function verdictsOf(checkout, texts) {
 
 export const listed = (writes) => writes.map(({ file, reason }) => `- ${file}: ${reason}`).join('\n')
 
-/** Why these writes hold a commit back, or null. `how` adds to what must be done with the refused ones. */
-export function heldBack({ refused, unjudged }, how = '') {
+/** Why these writes hold a commit back, or null. */
+export function heldBack({ refused, unjudged }) {
   const parts = []
-  if (refused.length > 0) parts.push(`undo or correct these refused writes${how}, then commit:\n${listed(refused)}`)
+  if (refused.length > 0) parts.push(`undo or correct these refused writes, then commit:\n${listed(refused)}`)
   if (unjudged.length > 0) {
     const files = unjudged.map(({ file, failed }) => ({ file, reason: failed ?? 'still being judged' }))
     parts.push(

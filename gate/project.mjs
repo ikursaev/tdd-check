@@ -1,5 +1,5 @@
 // The project's checkouts and its settings.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { CONFIG, parseConfig } from '../hooks/config.js'
@@ -41,10 +41,3 @@ export function hasOwnGate(project) {
   const path = join(project, '.claude/settings.json')
   return existsSync(path) && readFileSync(path, 'utf8').includes('skills/tdd-check/gate/')
 }
-
-/** Where a checkout's copy of the commit check from before 5.0 would be. */
-export const ownCommitCheck = (checkout) => join(checkout, '.claude/skills/tdd-check/gate/commit-check.mjs')
-
-/** Whether git runs the commit check that session-start.mjs registers. An older git has no such hooks. */
-export const hasGitHook = (project) =>
-  spawnSync('git', ['-C', project, 'hook', 'list', 'pre-commit'], { encoding: 'utf8' }).stdout.split('\n').includes('tdd-check')

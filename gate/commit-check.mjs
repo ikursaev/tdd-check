@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Git pre-commit hook, registered by session-start.mjs. Git runs it for a real commit only, whatever command or script
+// Git pre-commit hook, registered by git-hook.mjs. Git runs it for a real commit only, whatever command or script
 // makes it. It wants two things:
 //
-// - In a session of Claude, whose runs are recorded: pytest has run each test file of the commit, with the content being committed. It compares the staged test files
-//   with the records that ../record/tdd_record.py leaves in .tdd/ran, and runs no test. How the tests ended doesn't
-//   matter, and a commit without test files needs nothing.
+// - In a session of Claude, whose runs are recorded: pytest has run each test file of the commit, with the content being
+//   committed. It compares the staged test files with the records that ../record/tdd_record.py leaves in .tdd/ran, and
+//   runs no test. How the tests ended doesn't matter, and a commit without test files needs nothing.
 // - With judgeInBackground, no write of Claude's that the commit holds is refused or without a verdict (verdicts.mjs,
 //   compared.mjs).
 import { execFileSync } from 'node:child_process'
@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ConfigError, isSkipped, isTestFile } from '../hooks/config.js'
 import { unjudgedWrites } from './compared.mjs'
-import { ownCommitCheck, readConfig } from './project.mjs'
+import { readConfig } from './project.mjs'
 import { heldBack, verdictsOf } from './verdicts.mjs'
 
 const DIFF = ['diff', '--cached', '--no-renames', '--ignore-submodules', '-z']
@@ -60,10 +60,7 @@ function untested(files, config) {
 }
 
 async function problems() {
-  // A checkout from before 5.0 has its copy of this check run by a hook of its own.
-  if (existsSync(ownCommitCheck(top))) return []
   const config = readConfig(top)
-  if (!config.commitCheck.gitHook) return []
   const files = stagedFiles()
   const texts = new Map(files.map(([path, blob]) => [path, () => textOf(blob)]))
   if (!config.judgeInBackground) return [untested(files, config)].filter((problem) => problem !== null)

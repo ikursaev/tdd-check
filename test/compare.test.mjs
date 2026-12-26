@@ -23,7 +23,7 @@ const put = (name, text, root = main) => {
   mkdirSync(dirname(join(root, name)), { recursive: true })
   writeFileSync(join(root, name), text)
 }
-const configure = (more = {}) => put('tdd.config.json', JSON.stringify({ commitCheck: { gitHook: true }, ...more }))
+const configure = (more = {}) => put('tdd.config.json', JSON.stringify(more))
 
 mkdirSync(main)
 sh('git init -q -b main')
@@ -226,16 +226,6 @@ test('a command that writes and commits is refused at the commit', async () => {
   await quiet()
   assert.equal((await bash('git commit -qam x')).status, 0)
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qnam x')).refused, /--no-verify/)
-})
-
-test('without a git hook that knows the comparison, a commit keeps the text rules', async () => {
-  const both = 'echo "x = 1" >> src/a.py; git commit -qam x'
-  configure({ commitCheck: { session: false } })
-  assert.match((await bash(both)).refused, /Edit\/Write/)
-  configure()
-  put('.claude/skills/tdd-check/gate/commit-check.mjs', "import './verdicts.mjs'\n", w)
-  assert.match((await bash(`cd ${w} && ${both}`)).refused, /Edit\/Write/)
-  await quiet()
 })
 
 test('what was staged before the command can be committed, and so can anything by somebody else', async () => {

@@ -26,7 +26,7 @@ function put(project, files) {
 function repository() {
   const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-verdicts-')))
   git(project, 'init', '-q', '-b', 'main')
-  put(project, { 'tdd.config.json': '{"commitCheck": {"gitHook": true}}' })
+  put(project, { 'tdd.config.json': '{}' })
   startSession(project, env)
   put(project, { 'src/a.py': OLD, '.tdd/.gitignore': '*\n' })
   git(project, 'add', '-A')
@@ -110,7 +110,7 @@ test('a write that nobody judges holds the commit back without a wait', () => {
     assert.match(commit(project), reason)
     assert.ok(Date.now() - from < 5000)
   }
-  put(project, { 'tdd.config.json': '{"commitCheck": {"gitHook": true}, "judgeInBackground": false}' })
+  put(project, { 'tdd.config.json': '{"judgeInBackground": false}' })
   assert.equal(commit(project), null)
 })
 

@@ -1,5 +1,5 @@
 // Runs the tests that a write added, so that the agent sees them fail without a call of its own (newTests).
-import { isTestFile } from './config.js'
+import { isTestFile, runsTests } from './config.js'
 import { amendOutput } from './judge.js'
 import { codeLines } from './mechanical.js'
 
@@ -37,8 +37,8 @@ async function report($, file, names, checkout, { command, seconds }) {
  * as { path, texts }.
  */
 export async function runAddedTests($, { id, agentId, command }, { checkout, settings }, writes) {
-  const { newTests, commitCheck } = settings
-  if (!newTests.run || command === undefined || command.includes(commitCheck.testCommand)) return
+  const { newTests } = settings
+  if (!newTests.run || command === undefined || runsTests(command)) return
   const added = writes.map(({ path, texts }) => [path, addedTests(path, texts.before, texts.after)]).filter(([, names]) => names.length > 0)
   for (const [path, names] of added.slice(0, MOST_FILES)) {
     const text = `TDD check ${await report($, path, names, checkout, newTests)}`
