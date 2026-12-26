@@ -102,7 +102,7 @@ Neither looks at whether the tests passed.
 
 `gitHook` runs no tests. It sees commits made by scripts too, and text that only mentions a commit never triggers it. In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
 
-With `gitHook`, the gate refuses Claude's `git commit` in a clone without the hook, `--no-verify`, and changes to `core.hooksPath`. It ignores quoted text, but doesn't look into scripts.
+With `gitHook`, the gate refuses Claude's `git commit` in a clone without the hook, `--no-verify`, and changes to `core.hooksPath`. It ignores quoted text, but doesn't look into scripts. In a worktree whose copy is older than 4.1, the gate asks for the verdicts itself.
 
 ## Files written
 `.tdd/` in each checkout, ignored by git:
@@ -113,4 +113,4 @@ With `gitHook`, the gate refuses Claude's `git commit` in a clone without the ho
 - `usage/`: create it to log each model call's verdict and tokens. Logs may quote your code.
 
 ## Develop
-`npm ci && npm test` (needs `claude` and `uv`). `npm run rules` regenerates `hooks/rules.js` from the Probity tarball in `vendor/` (MIT, see `LICENSE`).
+`npm ci && npm test` (needs `claude` and `uv`). `npm run rules` regenerates `hooks/rules.js` from Probity (MIT, see `LICENSE`), a release linked in `package.json`.

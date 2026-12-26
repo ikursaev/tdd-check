@@ -7,7 +7,7 @@ allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/install.mjs" *)
 
 The user wants the TDD check enforced in this project.
 
-1. When the project is a git repository tested with pytest and its `tdd.config.json` doesn't have `commitCheck.gitHook` yet, ask the user whether to add the git hook: a commit then needs a pytest run of each test file in it, with the content being committed. It runs no tests and applies to everyone who commits. Without an answer, leave it out.
+1. When the project is a git repository tested with pytest and its `tdd.config.json` doesn't have `commitCheck.gitHook` yet, ask the user whether to add the git hook: a commit then needs a pytest run of each test file in it, with the content being committed, and holds no write that the check refused. It runs no tests and applies to everyone who commits. Without an answer, leave it out.
 
 2. Run this command once, with `--git-hook` at the end when the user wants the hook or `commitCheck.gitHook` is already true:
 

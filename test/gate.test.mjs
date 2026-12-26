@@ -373,6 +373,27 @@ test('with commitCheck.gitHook the hook answers for the writes, not the session'
   assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
 })
 
+test('the gate asks for the verdicts in a worktree whose copy of the hook does not', () => {
+  const project = withGitHook()
+  const worktree = join(folder(), 'w')
+  git(project, 'worktree', 'add', '-q', worktree)
+  const entries = [{ id: 'w1', before: null, reason: 'no failing test', session: 's1' }]
+  for (const checkout of [project, worktree]) {
+    put(join(checkout, 'src/a.py'), 'A = 2\n')
+    put(join(checkout, '.tdd/refused/src/a.py.json'), { entries })
+  }
+  const check = join(worktree, '.claude/skills/tdd-check/gate/commit-check.mjs')
+  for (const old of [null, '// 4.0.2: only the test runs\n']) {
+    if (old !== null) put(check, old)
+    for (const command of [`cd ${worktree} && git commit -m x`, 'git -C "$W" commit -m x']) {
+      assert.match(run(project, command, { session_id: 's1' }), /undo or correct[^]*no failing test$/, command)
+    }
+    assert.equal(run(project, 'git commit -m x', { session_id: 's1' }), null)
+  }
+  put(check, readFileSync(join(project, '.claude/skills/tdd-check/gate/commit-check.mjs'), 'utf8'))
+  assert.equal(run(project, `cd ${worktree} && git commit -m x`, { session_id: 's1' }), null)
+})
+
 const put = (path, data) => {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, typeof data === 'string' ? data : JSON.stringify(data))
