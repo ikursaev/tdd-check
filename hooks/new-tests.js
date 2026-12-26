@@ -4,6 +4,8 @@ import { amendOutput } from './judge.js'
 import { codeLines } from './mechanical.js'
 
 const MAX_CHARS = 3000
+// Of one shell command. An agent that writes more runs them itself.
+const MOST_FILES = 3
 
 function testNames(text) {
   const names = (codeLines(text) ?? []).map((line) => /^\s*(?:async\s+)?def (test_\w+)/.exec(line)?.[1])
@@ -24,6 +26,22 @@ async function report($, file, names, checkout, { command, seconds }) {
     return `ran ${names.join(', ')} (exit ${exitCode}):\n${`${stdout}${stderr}`.trim().slice(-MAX_CHARS)}`
   } catch (error) {
     return `could not run ${names.join(', ')} within ${seconds} s (${error?.message ?? error}). Run it yourself.`
+  }
+}
+
+/**
+ * Runs the tests that a shell command added, unless it ran tests itself, and tells its agent. `writes` are its changes
+ * as { path, texts }.
+ */
+export async function runAddedTests($, { id, agentId, command }, { checkout, settings }, writes) {
+  const { newTests, commitCheck } = settings
+  if (!newTests.run || command === undefined || command.includes(commitCheck.testCommand)) return
+  const added = writes.map(({ path, texts }) => [path, addedTests(path, texts.before, texts.after)]).filter(([, names]) => names.length > 0)
+  for (const [path, names] of added.slice(0, MOST_FILES)) {
+    const text = `TDD check ${await report($, path, names, checkout, newTests)}`
+    amendOutput(id, (output) => `${output}\n${text}`)
+    const message = { type: 'user', content: [{ type: 'text', text }] }
+    await $.session.append({ ...(agentId && { agentId }), message }).catch(() => {})
   }
 }
 

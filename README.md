@@ -34,7 +34,7 @@ If a project has the copy and you have the plugin, only the plugin loads. `/plug
 |---|---|
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
 | Same, Python: only imports, comments or deletions, or one new test | Passes without the model. |
-| Write or Edit that adds a Python test | The new test runs at once; the agent sees the result. |
+| Any of these that adds a Python test | The new test runs at once; the agent sees the result. After a shell command it comes a moment later, and not when the command ran tests itself. |
 | Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
 
@@ -94,7 +94,7 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 - `folders`: checked folders, tests included. Plain paths, no patterns.
 - `model`: judges the writes. A cheaper one is less careful.
 - `judgeInBackground`: see [Verdicts](#verdicts).
-- `newTests`: runs the tests a write adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`.
+- `newTests`: runs the tests that a write or a shell command adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`.
 - `blockShellWrites`: `false` allows shell writes to checked folders, unchecked.
 - `compareShellWrites`: see [Shell commands](#shell-commands). `false` leaves only the text rules.
 - `commitCheck`: see [Commits](#commits).

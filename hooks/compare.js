@@ -16,6 +16,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf } from './checkout.js'
 import { isChecked } from './config.js'
+import { runAddedTests } from './new-tests.js'
 
 const MOST_JUDGED = 10
 const MOST_READ = 100
@@ -198,7 +199,7 @@ const tooMany = (count, most) =>
 
 /**
  * Has judged what a command changed in a checkout since `before`. Returns why it can't be, or null. `call` is
- * { id, agentId, at }.
+ * { id, agentId, at, command }, without the command when it ran long ago.
  */
 async function judgeChanges($, call, settings, needsModel, checkout, before) {
   const { id, agentId, at } = call
@@ -219,11 +220,14 @@ async function judgeChanges($, call, settings, needsModel, checkout, before) {
   }
   const asked = writes.filter(({ path, texts }) => needsModel(path)(texts.before, texts.after)).length
   if (asked > MOST_JUDGED) return tooMany(asked, MOST_JUDGED)
+  // The judge must see how the tests of earlier commands ended.
+  if (asked > 0) await testsRun()
   for (const [index, { file, now, path, texts }] of writes.entries()) {
     const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
     await runAndJudge($, write, { checkout, settings }, texts, needsModel(path), async () => null)
     await noteWrite($, checkout, file, now)
   }
+  inBackground($, runAddedTests($, call, { checkout, settings }, writes), testing)
   return null
 }
 
@@ -252,21 +256,28 @@ async function settle($, call, settings, needsModel, checkout, record) {
   }
 }
 
-// The commands of this session that run or are being compared, and the work of comparing.
+// The commands of this session that run or are being compared, the work of comparing, and the runs of new tests.
 const live = new Set()
 const comparing = new Set()
+const testing = new Set()
 
 /** Resolves once the changes of the commands that have ended are found. */
 export async function compared() {
   await Promise.all(comparing)
 }
 
-function inBackground($, work, id) {
+/** Resolves once the new tests of the commands so far have run. */
+export async function testsRun() {
+  await Promise.all(testing)
+}
+
+/** Keeps the work in `group` until it is over. */
+function inBackground($, work, group, id) {
   const all = work.catch(() => {}).then(() => {
     live.delete(id)
-    comparing.delete(all)
+    group.delete(all)
   })
-  comparing.add(all)
+  group.add(all)
   $.session.waitUntil(all, { label: 'TDD comparison' })
 }
 
@@ -306,14 +317,14 @@ export async function runCompared($, e, settings, needsModel, run) {
   try {
     answer = await run()
   } finally {
-    const call = { id, agentId: e.agentId, at }
-    if (answer?.deny) inBackground($, forgetAll($, places, id), id)
+    const call = { id, agentId: e.agentId, at, command: e.command }
+    if (answer?.deny) inBackground($, forgetAll($, places, id), comparing, id)
     // It goes on in the background: the next commit has judged what it wrote until then.
     else if (answer?.result?.backgroundTaskId) live.delete(id)
     else {
       const ended = String(await $.clock.now())
       await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${id}.done`, ended).catch(() => {})))
-      inBackground($, settleAll($, call, settings, needsModel, states), id)
+      inBackground($, settleAll($, call, settings, needsModel, states), comparing, id)
     }
   }
   return answer

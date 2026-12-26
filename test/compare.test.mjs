@@ -274,6 +274,20 @@ test('of two commands at once, the last text of a file is judged, whichever ends
   assert.deepEqual(running(), [])
 })
 
+test('new tests are run after the command that wrote them, and the next change waits for the result', async () => {
+  configure({ newTests: { command: 'sleep 0.3; echo 1 failed #' } })
+  const add = "printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py"
+  await bash(add)
+  await edit('src/a.py', 'return 1', 'return 8')
+  assert.match(world.told.join(), /ran test_new \(exit 0\):\n1 failed/)
+  await quiet()
+  world.told = []
+  await bash(`${add.replace('test_new', 'test_newer')}; pytest --version || true`)
+  await quiet()
+  assert.deepEqual([world.told, running()], [[], []])
+  configure()
+})
+
 test('more files than are judged for one command hold back their commit until most are undone', async () => {
   const twelve = 'for i in $(seq 12); do echo "x = $i" > src/n$i.py; done'
   await bash(twelve)
