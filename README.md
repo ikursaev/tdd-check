@@ -1,46 +1,48 @@
 # tdd-check
 
-Test-driven development for Claude Code: it checks each write Claude makes and refuses production code that no failing test asked for. The rules and the prompt are [Probity](https://github.com/nizos/probity)'s; Probity itself isn't needed.
+Test-driven development for Claude Code. Refuses production code that no failing test asked for. Rules and prompt come from [Probity](https://github.com/nizos/probity), which isn't required.
 
-It has two parts:
-- **The mod** (`hooks/`), a plugin whose code runs inside the session, judges each write.
-- **The gate** (`gate/`), a command hook, refuses a write the mod did not pass. Claude Code skips a mod that fails to load and carries on, and it has no setting that makes a mod required.
+- **Mod** (`hooks/`): judges each write from inside the session.
+- **Gate** (`gate/`): a project hook that refuses writes the mod didn't pass. Needed because Claude Code silently skips a mod that fails to load.
 
 ## Install
-You need Node 22 or newer and bash. In Claude Code:
+Requires Node 22+ and bash.
 
     /plugin marketplace add ikursaev/tdd-check
     /plugin install tdd-check@tdd-check
     /reload-plugins
 
-Then, once in each project:
+Once per project, to enforce the check:
 
     /tdd-check:setup
 
-The plugin alone checks your writes in every project, but nothing notices when it doesn't load. The setup makes it binding: it copies the mod and the gate into the project's `.claude/skills/tdd-check` and adds the gate's two entries to `.claude/settings.json`. Commit both, and run `/reload-plugins` or start a new session. The check then works for everyone who opens the project, without the plugin too. Claude Code loads the mod only in a folder you have trusted.
+This copies the mod and the gate to `.claude/skills/tdd-check` and adds two hooks to `.claude/settings.json`. Commit both and reload. Collaborators don't need the plugin, but must trust the folder. Don't edit the copy.
 
-To update, run `/plugin marketplace update tdd-check`, `/plugin update tdd-check@tdd-check` and `/reload-plugins`, then the setup again in each project.
+Without the plugin: `node install.mjs <project>`.
 
-Without the plugin, `node install.mjs <project>` in a clone of this repository does the same as the setup and asks before it changes the settings.
+To update:
 
-When a project has the copy and you have the plugin, Claude Code loads the plugin only. `/plugin` then lists the copy as not loaded, which is harmless.
+    /plugin marketplace update tdd-check
+    /plugin update tdd-check@tdd-check
+    /reload-plugins
+    /tdd-check:setup
 
-The gate's entries belong in the project's settings, not in the plugin: a plugin that doesn't load would take its own gate along.
+If a project has the copy and you have the plugin, only the plugin loads. `/plugin` lists the copy as not loaded.
 
-The copy is plain files, so every git worktree has it too. Don't edit the copy: the installer prints a digest of its files, which a check of yours can pin.
+## Checks
+| Action | Rule |
+|---|---|
+| Write or Edit in a checked folder | Needs a failing test. Judged by Opus; refused if it can't be judged. |
+| Same, Python: only imports, comments or deletions, or one new test | Passes without the model. |
+| Shell command | Refused if its text looks like a write to a checked folder. |
+| `git commit` | Refused until the tests have run after the last write that needs them. |
 
-## What it checks
-**Writes** (Write and Edit) to files in the checked folders (`src/` and `tests/` unless you name others), at the top of the project or of any of its git worktrees:
-1. A Python write that only deletes lines, changes imports or changes comments passes without a model. So does one that adds exactly one test.
-2. Any other write goes to the model (Opus), which passes or refuses it. A failed call is tried once more.
-3. A write that can't be judged is refused, with the reason.
+All git worktrees of the project are covered. Files outside it are not, nor are commands that start with `cd <absolute path outside> &&`.
 
-**Shell commands** (`gate/tdd-rules.mjs`): one that would write into a checked folder is refused, because the mod sees only Write and Edit. The rules read the command's text, so a command that merely quotes such a write is refused too. A command that starts with `cd <absolute folder> &&` out of the project isn't checked.
-
-**Commits** (`gate/commit.mjs`): `git commit` is refused until the tests have run after the last write that needs them.
+If the gate fails, the call is blocked. `disableAllHooks` turns everything off.
 
 ## Settings
-`tdd.config.json` at the top of the project. These are the defaults; a key that is left out keeps its own:
+`tdd.config.json` at the top of the project. Defaults:
 
 ```json
 {
@@ -54,21 +56,17 @@ The copy is plain files, so every git worktree has it too. Don't edit the copy: 
 }
 ```
 
-- `folders`: the checked folders, as plain paths from the top of the checkout (`packages/api/src`). Patterns aren't allowed, because the shell rules look for each folder's last name (`src`) in the command. Name the test folder too.
-- `blockShellWrites`: `false` lets shell commands write into the checked folders. Nothing checks such a write, and it doesn't count as one that needs a test run before a commit. Writes by Write and Edit are still checked.
-- `testCommand`: the command that runs the tests, found as words in a shell command.
-- `skip`: a write needs no test run before a commit when it matches `files` and none of `exclude`. Without `exclude`, each checked folder is one. Paths are relative to the checkout; `*` stands for any text without a slash, `**` for any folders, hidden ones included. A write outside the project needs no test run. It never switches off the check of a write in a checked folder.
+- `folders`: checked folders, tests included. Plain paths, no patterns.
+- `blockShellWrites`: `false` allows shell writes to checked folders, unchecked.
+- `testCommand`: what counts as a test run before a commit.
+- `skip`: files that need no test run before a commit, unless they match `exclude` (default: the checked folders). Writes are still checked. `*` stops at a slash, `**` doesn't.
 
-The project's own file counts in all its worktrees. While it is wrong (an unknown key, broken JSON), writes to the project, commits and guarded shell commands are refused with the reason; only the file itself can be written.
+An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
-Any failure of the gate blocks the call. `disableAllHooks` turns everything off.
-
-## Files it writes
-`.tdd/` at the top of the checkout, which ignores itself in git:
-- `passed/<call>` is the marker of one passed write. The gate deletes it when it is used, and any older than a day.
-- `usage/`, when you create it, gets one file per model call with its verdict and token usage. They can hold quotes of your code.
+## Files written
+`.tdd/` in each checkout, ignored by git:
+- `passed/`: one marker per passed write, deleted on use.
+- `usage/`: create it to log each model call's verdict and tokens. Logs may quote your code.
 
 ## Develop
-`npm ci`, then `npm test` (needs the `claude` command).
-
-`hooks/rules.js` is Probity's rules text, copied from the tarball in `vendor/` by `npm run rules`, because a mod can import only its own files. It is under Probity's MIT license (`LICENSE`).
+`npm ci && npm test` (needs `claude`). `npm run rules` regenerates `hooks/rules.js` from the Probity tarball in `vendor/` (MIT, see `LICENSE`).
