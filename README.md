@@ -7,6 +7,24 @@ Test-driven development for Claude Code. Refuses production code that no failing
 
 Everything is in the plugin. A project holds only its settings, `tdd.config.json`, if it has any. Without the plugin nothing is checked.
 
+## Compared with Probity
+Both use the same TDD rules, and both read the session to see whether a failing test asked for the code. As of Probity 1.10.1:
+
+| | tdd-check | Probity |
+|---|---|---|
+| Agents | Claude Code | Claude Code, Codex, GitHub Copilot CLI |
+| Rules | TDD only | TDD, commands, file contents, file names, your own |
+| Runs as | A mod inside the session, with a gate of hooks | A hook that starts a program for each call |
+| A write | Runs at once, judged meanwhile. A refused one must be undone (`judgeInBackground: false` judges first) | Judged first. A refused one never runs |
+| Files changed by shell commands | Judged like a write | Not judged by the TDD rule. Command patterns can block them |
+| New tests | Python: run at once, the agent and the judge see the result | The agent runs them |
+| Passes without the model | Python: imports, comments, deletions, one new test | Optional fast path for a new test: JavaScript, TypeScript, Python, C#, Ruby, PHP |
+| Commits | A git hook, also for commits from scripts: no refused or unjudged writes, and Claude's changed Python test files have run | Optional rule on the agent's commands: another command must have run before |
+| Judge | Claude, the model you choose | Your agent's own login, or your own validator |
+| Settings | `tdd.config.json`, optional | `probity.config.ts`, required |
+
+Take Probity for other agents or rules beyond TDD. Don't run both on the same files: each write would be judged twice.
+
 ## Install
 Requires Node 22+ and bash.
 
