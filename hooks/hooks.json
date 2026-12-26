@@ -1,0 +1,4 @@
+{
+  "description": "The TDD check of Write and Edit calls",
+  "modules": ["./register.js"]
+}

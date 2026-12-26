@@ -1,0 +1,5 @@
+{
+  "name": "tdd-check",
+  "version": "1.0.0",
+  "description": "Checks Python writes for test-driven development inside Claude Code, with Probity's command hook as the backstop"
+}
