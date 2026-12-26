@@ -101,6 +101,24 @@ test('several commits can follow one run with parallel workers', () => {
   assert.equal(commit(project), null)
 })
 
+test('a file named like a test file that holds no test needs its own run too', () => {
+  const project = repository()
+  put(project, { 'src/test_services.py': 'B = 1\n' })
+  pytest(project, '-k', 'nothing', 'tests')
+  assert.match(commit(project), /test_services\.py \(no run is recorded\)/)
+  pytest(project, 'src/test_services.py')
+  assert.equal(commit(project), null)
+})
+
+test('the installer adds no conftest.py when another one loads the recorder', () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))
+  git(project, 'init', '-q')
+  put(project, { 'tests/conftest.py': 'pytest_plugins = ["tdd_record"]\n' })
+  const said = execFileSync('node', [INSTALL, project, '--yes', '--git-hook'], { env, encoding: 'utf8' })
+  assert.equal(existsSync(join(project, 'conftest.py')), false)
+  assert.match(said, /The git hook is set up\./)
+})
+
 test('a test file that changes during its run is not recorded', () => {
   const project = repository()
   put(project, { 'tests/test_a.py': 'import pathlib\n\n\ndef test_a():\n    pathlib.Path(__file__).open("a").write("# x\\n")\n' })

@@ -1,5 +1,5 @@
 // The optional part of install.mjs (--git-hook): the commit check as a git hook, for projects tested with pytest.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -45,13 +45,17 @@ function switchSettings(path) {
   console.log(`Set commitCheck.gitHook to true in ${path}.`)
 }
 
+/** Whether a conftest.py of the project already loads the recorder. */
+const loadsRecorder = (project) =>
+  spawnSync('git', ['-C', project, 'grep', '-q', '--untracked', 'tdd_record', '--', 'conftest.py', '*/conftest.py']).status === 0
+
 /** What remains to be done by hand so that a git commit in the project runs the check. */
 export function addGitHook(project) {
   const hook = execFileSync('git', ['-C', project, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks/pre-commit'], {
     encoding: 'utf8',
   }).trim()
   const preCommit = join(project, '.pre-commit-config.yaml')
-  const left = [provide(join(project, 'conftest.py'), CONFTEST, CONFTEST, 'tdd_record')]
+  const left = loadsRecorder(project) ? [] : [provide(join(project, 'conftest.py'), CONFTEST, CONFTEST, 'tdd_record')]
   if (existsSync(preCommit)) {
     left.push(provide(preCommit, PRE_COMMIT, '', 'commit-check.mjs'))
     if (!existsSync(hook)) left.push(`Run \`pre-commit install\` in ${project}.`)
