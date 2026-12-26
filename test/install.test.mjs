@@ -37,6 +37,13 @@ test('it replaces the entries of an older version and keeps the others', () => {
   assert.equal(JSON.stringify(hooks).includes('"timeout":30'), false)
 })
 
+test('the copied package.json leaves out what only the development of the check needs', () => {
+  const folder = project()
+  install(folder, '--yes')
+  const copied = JSON.parse(readFileSync(join(folder, '.claude/skills/tdd-check/package.json'), 'utf8'))
+  assert.deepEqual([Object.keys(copied), copied.type], [['name', 'version', 'private', 'license', 'type'], 'module'])
+})
+
 test('a second run replaces the copy and adds no second entry', () => {
   const folder = project()
   install(folder, '--yes')

@@ -24,6 +24,14 @@ const ENTRIES = {
   SubagentStop: [{ hooks: [hook(`node ${GATE}/tdd-stop.mjs`)] }],
 }
 
+/** The bytes to copy. Of package.json, the copy needs no more than what makes its files modules. */
+function contentOf(name) {
+  const data = readFileSync(join(SOURCE, name))
+  if (name !== 'package.json') return data
+  const { version, license, type } = JSON.parse(data)
+  return Buffer.from(`${JSON.stringify({ name: 'tdd-check', version, private: true, license, type }, null, 2)}\n`)
+}
+
 /** Copies the files and returns their digest: sha256 over each name, a newline, the bytes and a newline. */
 function copyTo(target) {
   if (existsSync(target) && !existsSync(join(target, '.claude-plugin/plugin.json'))) {
@@ -32,7 +40,7 @@ function copyTo(target) {
   rmSync(target, { recursive: true, force: true })
   const digest = createHash('sha256')
   for (const name of FILES.flatMap((pattern) => globSync(pattern, { cwd: SOURCE })).sort()) {
-    const data = readFileSync(join(SOURCE, name))
+    const data = contentOf(name)
     mkdirSync(dirname(join(target, name)), { recursive: true })
     writeFileSync(join(target, name), data)
     digest.update(`${name}\n`).update(data).update('\n')
