@@ -1,138 +1,337 @@
-// EXPERIMENT (compareShellWrites): finds what a shell command wrote by comparing the checked folders before and after
-// it, and has that judged like any other write. The text of the command decides only which checkouts are compared.
+// Finds what a shell command wrote by comparing the checked folders before and after it, and has that judged like any
+// other write (compareShellWrites). The command's text decides only which checkouts are compared.
 //
-//   compare/          a private index and object store per checkout: a state of the folders is a git tree
-//   compared/<id>     tells the gate that this call is compared, so that it leaves out the text rules
-//   running/<id>.json { at, tree }: for the git hook, when the command itself commits
-//   written/<file>    when the mod last let a write of that file run: the change is not the command's
+// A snapshot is a git tree of the checked folders, made with an index and an object store of the check's own. The one
+// after the command is taken while the agent goes on; the mod's next call waits for it. In <checkout>/.tdd:
+//
+//   compare/           the index and the objects
+//   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command. The gate leaves out its
+//                      text rules for a call that has one, and the git hook knows by it what nobody has judged yet.
+//                      Removed once the changes are found; one that stays holds back commits of what changed since.
+//                      `reason` says why it stays when that is for good.
+//   running/<id>.index git's own index before the command
+//   running/<id>.done  when the command ended
+//   written/<file>     "<time> <blob>": when the mod last knew of a write to the file, so that it isn't taken for
+//                      another command's. The blob is "-" for a Write or an Edit.
 import { runAndJudge } from './background.js'
 import { checkoutsOf } from './checkout.js'
 import { isChecked } from './config.js'
 
-// Prints "<tree> <HEAD> <stash> <whether a merge or the like is under way>" per checkout, in any order, after its number.
-const NOTE = `
-id=$1; folders=$2; shift 2; number=0
+const MOST_JUDGED = 10
+const MOST_READ = 100
+const LONGEST = 200_000
+const SNAPSHOT_TIME = 20_000
+// After this, nobody is at work any more on a command of another session, and on the changes of one that ended.
+const COMMAND_LIFE = 15 * 60_000
+const COMPARE_LIFE = 60_000
+
+// Enters a checkout and finds its git folders without starting git.
+const ENTER = `
+enter() {
+  cd "$1" || return
+  if [ -d .git ]; then dir=$1/.git; else
+    read -r _ dir < .git || return
+    case $dir in /*) ;; *) dir=$1/$dir ;; esac
+  fi
+  common=$dir
+  if [ -f "$dir/commondir" ]; then
+    read -r common < "$dir/commondir"
+    case $common in /*) ;; *) common=$dir/$common ;; esac
+  fi
+  own=$1/.tdd/compare
+  export GIT_OBJECT_DIRECTORY=$own/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$common/objects
+}`
+
+// Prints "<number of the checkout> <tree> <stash> <HEAD> <whether a merge or the like is under way>" for each, in any
+// order. HEAD only in the last case. With a record's start it also leaves the record. The objects of a day go when no
+// command runs.
+const SNAPSHOT = `${ENTER}
+id=$1; folders=$2; record=$3; number=0; shift 3
 for root; do
   (
-    cd "$root" || exit
-    own=$root/.tdd/compare; mkdir -p "$own/objects"
-    [ -e "$root/.tdd/.gitignore" ] || echo '*' > "$root/.tdd/.gitignore"
-    common=$(git rev-parse --path-format=absolute --git-common-dir); dir=$(git rev-parse --absolute-git-dir)
-    cp "$own/index" "$own/index.$id" 2>/dev/null || cp "$dir/index" "$own/index.$id" 2>/dev/null
-    export GIT_INDEX_FILE=$own/index.$id GIT_OBJECT_DIRECTORY=$own/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$common/objects
-    set --; for folder in $folders; do [ -e "$folder" ] && set -- "$@" "$folder"; done
-    [ $# = 0 ] || git -c core.safecrlf=false add -A -- "$@" 2>/dev/null
-    tree=$(git write-tree); mv -f "$own/index.$id" "$own/index"
-    head=$(git rev-parse -q --verify HEAD); stash=$(git rev-parse -q --verify refs/stash); busy=0
+    enter "$root" || exit
+    index=$own/index.$id
+    export GIT_INDEX_FILE=$index
+    [ -d .tdd/running ] || mkdir -p .tdd/running
+    [ -e .tdd/.gitignore ] || echo '*' > .tdd/.gitignore
+    if [ -n "$record" ] && [ -n "$(find "$own/born" -mtime +0 2>/dev/null)" ]; then
+      set -- .tdd/running/*
+      [ -e "$1" ] || rm -rf "$own"
+    fi
+    [ -d "$own/objects" ] || { mkdir -p "$own/objects"; : > "$own/born"; }
+    if ! cp -p "$own/index" "$index" 2>/dev/null && cp "$dir/index" "$index" 2>/dev/null; then
+      set --
+      for folder in $folders; do set -- "$@" ":(exclude)$folder"; done
+      git ls-files -z -- . "$@" | git update-index -z --force-remove --stdin || rm -f "$index"
+    fi
+    set --
+    for folder in $folders; do [ ! -e "$folder" ] || set -- "$@" "$folder"; done
+    # A file that goes away meanwhile makes it fail once.
+    [ $# = 0 ] || git -c core.safecrlf=false add -A -- "$@" 2>/dev/null || git -c core.safecrlf=false add -A -- "$@" || exit
+    tree=$(git write-tree) || exit
+    mv -f "$index" "$own/index"
+    stash=-; head=-; busy=0
+    if [ -f "$common/refs/stash" ]; then read -r stash < "$common/refs/stash"
+    elif [ -f "$common/packed-refs" ]; then stash=$(sed -n 's/ refs\\/stash$//p' "$common/packed-refs"); fi
     for name in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [ ! -e "$dir/$name" ] || busy=1; done
-    echo "$number \${tree:--} \${head:--} \${stash:--} $busy"
+    [ $busy = 0 ] || head=$(git rev-parse -q --verify HEAD)
+    if [ -n "$record" ]; then
+      ln -f "$dir/index" ".tdd/running/$id.index" 2>/dev/null || cp "$dir/index" ".tdd/running/$id.index" 2>/dev/null
+      echo "$record,\\"tree\\":\\"$tree\\",\\"stash\\":\\"\${stash:--}\\",\\"head\\":\\"\${head:--}\\",\\"busy\\":\\"$busy\\"}" > ".tdd/running/$id.part"
+      mv -f ".tdd/running/$id.part" ".tdd/running/$id.json"
+    fi
+    echo "$number $tree \${stash:--} \${head:--} $busy"
   ) &
   number=$((number + 1))
 done
 wait`
 
-// Prints what the command left: the changed files, then the blobs that were there before, then those of HEAD and the stash.
-const CHANGES = `
-cd "$1" || exit; own=$1/.tdd/compare
-export GIT_OBJECT_DIRECTORY=$own/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$(git rev-parse --path-format=absolute --git-common-dir)/objects
-changed=$(git diff-tree -r --no-renames --diff-filter=d --raw --no-abbrev "$2" "$3" -- $6)
+// Prints the changed files, then where their new texts were before: the snapshot, HEAD and the stash, then git's index.
+const CHANGES = `${ENTER}
+enter "$1" || exit
+new=$own/new.$$
+changed=$(git -c core.quotePath=false diff-tree -r --no-renames --diff-filter=d --raw --no-abbrev "$2" "$3") || exit
 [ -n "$changed" ] || exit 0
-echo "$changed" | cut -f1 | cut -d' ' -f4 | sort -u > "$own/new.$$"
+echo "$changed" | cut -d' ' -f4 | sort -u > "$new"
 echo "$changed"; echo ===
-git ls-tree -r "$2" -- $6 | cut -d' ' -f3 | cut -f1 | grep -Fxf "$own/new.$$"; echo ===
-for commit in "$4" "$5"; do [ "$commit" = - ] || git ls-tree -r "$commit" -- $6 | grep -Ff "$own/new.$$"; done
-rm -f "$own/new.$$"`
+git ls-tree -r "$2" | grep -Ff "$new"; echo ===
+git rev-parse -q --verify HEAD; echo ===
+for commit in HEAD "$4" "$4^3"; do git -c core.quotePath=false ls-tree -r "$commit" -- $5 2>/dev/null | grep -Ff "$new"; done; echo ===
+git -c core.quotePath=false ls-files -s -- $5
+rm -f "$new"`
 
-const SHOW = `cd "$1" || exit
-GIT_OBJECT_DIRECTORY=$1/.tdd/compare/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$(git rev-parse --path-format=absolute --git-common-dir)/objects git cat-file blob "$2"`
+const READ = `${ENTER}
+enter "$1" || exit
+longest=$2; end=$3; shift 3
+for blob; do
+  case $blob in *[!0]*) git cat-file blob "$blob" | head -c "$longest" ;; esac
+  printf '\\n%s\\n' "$end"
+done`
 
-const NONE = /^0+$/
+const isNone = (blob) => /^0+$/.test(blob)
 
 async function sh($, script, args) {
-  const { exitCode, stdout, stderr } = await $.process.run(['sh', '-c', script, 'tdd-check', ...args])
+  const { exitCode, stdout, stderr } = await $.process.run(['sh', '-c', script, 'tdd-check', ...args], { timeoutMs: SNAPSHOT_TIME })
   if (exitCode !== 0) throw new Error(`the comparison failed: ${stderr.trim().slice(-300)}`)
   return stdout
 }
 
-/** The checkouts that the command is compared in: the one it starts in and those whose path it names. */
-async function placesOf($, command) {
-  const checkouts = await checkoutsOf($)
-  const cwd = await $.session.cwd()
-  const holder = checkouts.filter((root) => `${cwd}/`.startsWith(`${root}/`)).sort((a, b) => b.length - a.length)[0]
-  const isNamed = (root) => {
-    const inMain = root.startsWith(`${checkouts[0]}/`) ? root.slice(checkouts[0].length + 1) : root
-    const at = command.indexOf(inMain)
-    return at !== -1 && !/[\w.-]/.test(command[at + inMain.length] ?? ' ')
+const holds = (text, word) => {
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    if (!/[\w.-]/.test(text[at - 1] ?? ' ') && !/[\w-]/.test(text[at + word.length] ?? ' ')) return true
   }
-  return checkouts.filter((root) => root === holder || isNamed(root))
+  return false
 }
 
-async function note($, id, folders, places) {
-  const out = await sh($, NOTE, [id, folders.join(' '), ...places])
-  const states = new Map()
-  for (const line of out.trim().split('\n').filter((text) => text !== '')) {
-    const [number, tree, head, stash, busy] = line.split(' ')
-    states.set(places[Number(number)], { tree, head, stash, isBusy: busy === '1' })
+/** The checkouts a command may write to: the one it starts in, and those it names by path or by their last name. */
+export function placesIn(command, cwd, checkouts) {
+  const longestFirst = [...checkouts].sort((a, b) => b.length - a.length)
+  const holder = longestFirst.find((root) => `${cwd}/`.startsWith(`${root}/`))
+  const found = new Set(holder === undefined ? [] : [holder])
+  let rest = command
+  for (const root of longestFirst) {
+    // The path of a worktree inside the main checkout doesn't name the main one.
+    if (holds(rest, root)) found.add(root)
+    rest = rest.replaceAll(root, ' ')
   }
-  if (places.some((root) => !states.has(root) || states.get(root).tree === '-')) throw new Error('the state of a checkout could not be noted')
+  for (const root of longestFirst) if (holds(rest, root.slice(root.lastIndexOf('/') + 1))) found.add(root)
+  if (rest.includes('..')) found.add(checkouts[0])
+  return checkouts.filter((root) => found.has(root))
+}
+
+async function snapshot($, id, folders, record, places) {
+  const out = places.length > 0 ? await sh($, SNAPSHOT, [id, folders.join(' '), record, ...places]) : ''
+  const states = new Map()
+  for (const line of out.split('\n').filter((text) => text !== '')) {
+    const [number, tree, stash, head, busy] = line.split(' ')
+    states.set(places[Number(number)], { tree, stash, head, busy })
+  }
+  if (places.some((root) => !states.has(root))) throw new Error('the state of a checkout could not be noted')
   return states
 }
 
-/** The files that hold a text nobody has seen before the command, as { file, old, now } with git's blob names. */
+/** The files that hold a text which nobody has seen before the command, as { file, old, now } with git's blobs. */
 async function changesIn($, root, before, after, settings) {
-  if (before.tree === after.tree || (after.isBusy && !before.isBusy)) return []
-  const out = await sh($, CHANGES, [root, before.tree, after.tree, after.head, before.stash, settings.folders.join(' ')])
-  const [changed = '', there = '', committed = ''] = out.split('===\n')
-  const seen = new Set(there.split('\n'))
-  const known = new Set(committed.split('\n').map((line) => line.replace(/^\S+ \S+ /, '')))
+  if (before.tree === after.tree) return []
+  const out = await sh($, CHANGES, [root, before.tree, after.tree, before.stash, settings.folders.join(' ')])
+  const [changed, there = '', head = '', committed = '', staged = ''] = out.split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
+  if (changed.length === 0) return []
+  const seen = new Set(there.map((line) => line.split(/[ \t]/)[2]))
+  const known = new Set(committed.map((line) => line.replace(/^\S+ \S+ /, '')))
+  // A merge or a rebase that stopped: git wrote what is in its index, and the files in conflict.
+  if (after.busy === '1' && (before.busy === '0' || before.head !== head[0])) {
+    for (const line of staged) {
+      const [, blob, stage, file] = /^\S+ (\S+) (\d)\t(.*)$/.exec(line)
+      known.add(stage === '0' ? `${blob}\t${file}` : file)
+    }
+  }
   return changed
-    .split('\n')
-    .filter((line) => line !== '')
     .map((line) => {
       const [fields, file] = line.split('\t')
-      const [, , old, now] = fields.split(' ')
-      return { file, old, now }
+      const [, mode, old, now] = fields.split(' ')
+      return { file, old, now, isLinkToRepository: mode === '160000' }
     })
-    .filter(({ file, now }) => isChecked(file, settings) && !seen.has(now) && !known.has(`${now}\t${file}`))
+    .filter(({ file, now, isLinkToRepository }) => !isLinkToRepository && isChecked(file, settings) && !seen.has(now) && !known.has(`${now}\t${file}`) && !known.has(file))
 }
 
-/** Notes that the mod let a write of the file run. */
-export async function noteWrite($, checkout, file) {
-  await $.fs.write(`${checkout}/.tdd/written/${file}`, String(await $.clock.now()))
+/** Notes that the mod knows of a write to the file. */
+export async function noteWrite($, checkout, file, blob = '-') {
+  await $.fs.write(`${checkout}/.tdd/written/${file}`, `${await $.clock.now()} ${blob}`)
 }
 
-async function wroteSince($, checkout, file, at) {
-  const path = `${checkout}/.tdd/written/${file}`
-  return (await $.fs.exists(path)) && Number(await $.fs.read(path)) >= at
+/** The change without what the mod has already seen of it since the command began, or null when nothing is left. */
+async function unseen($, checkout, change, at) {
+  const path = `${checkout}/.tdd/written/${change.file}`
+  const [time, blob] = (await $.fs.exists(path)) ? (await $.fs.read(path)).split(' ') : ['0', '-']
+  if (Number(time) < at) return change
+  return blob === '-' || blob === change.now ? null : { ...change, old: blob }
 }
 
-/** Runs the command and has judged what it wrote. `needsModel` is that of a write. Returns the command's answer. */
+async function textsOf($, checkout, id, { old, now }) {
+  const end = `=tdd-check ${id}=`
+  const [before, after] = (await sh($, READ, [checkout, String(LONGEST + 1), end, old, now])).split(`\n${end}\n`)
+  return { before: isNone(old) ? null : before, after }
+}
+
+const tooMany = (count, most) =>
+  `it changed ${count} files in the checked folders, and at most ${most} are judged for one command. Undo it, or go in smaller steps with a commit after each`
+
+/**
+ * Has judged what a command changed in a checkout since `before`. Returns why it can't be, or null. `call` is
+ * { id, agentId, at }.
+ */
+async function judgeChanges($, call, settings, needsModel, checkout, before) {
+  const { id, agentId, at } = call
+  const after = (await snapshot($, id, settings.folders, '', [checkout])).get(checkout)
+  const changes = []
+  for (const change of await changesIn($, checkout, before, after, settings)) {
+    const left = await unseen($, checkout, change, at)
+    if (left !== null) changes.push(left)
+  }
+  if (changes.length > MOST_READ) return tooMany(changes.length, MOST_JUDGED)
+  const writes = []
+  for (const change of changes) {
+    const texts = await textsOf($, checkout, id, change)
+    // Pictures and the like.
+    if (texts.after.includes('\0')) continue
+    if (texts.after.length > LONGEST) return `it wrote ${change.file}, which is too long to be judged. Undo that, or ask the user to add the file to skip.files in tdd.config.json`
+    writes.push({ ...change, texts, path: `${checkout}/${change.file}` })
+  }
+  const asked = writes.filter(({ path, texts }) => needsModel(path)(texts.before, texts.after)).length
+  if (asked > MOST_JUDGED) return tooMany(asked, MOST_JUDGED)
+  for (const [index, { file, now, path, texts }] of writes.entries()) {
+    const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
+    await runAndJudge($, write, { checkout, settings }, texts, needsModel(path), async () => null)
+    await noteWrite($, checkout, file, now)
+  }
+  return null
+}
+
+async function forget($, checkout, id) {
+  for (const end of ['json', 'index', 'done']) {
+    const path = `${checkout}/.tdd/running/${id}.${end}`
+    if (await $.fs.exists(path)) await $.fs.remove(path)
+  }
+}
+
+async function warn($, { agentId }, text) {
+  const message = { type: 'user', content: [{ type: 'text', text: `TDD check: ${text}` }] }
+  await $.session.append({ ...(agentId && { agentId }), message }).catch(() => {})
+}
+
+/** Finds and has judged what the command changed in a checkout. Where that fails, the record stays. */
+async function settle($, call, settings, needsModel, checkout, record) {
+  const path = `${checkout}/.tdd/running/${call.id}.json`
+  try {
+    const reason = await judgeChanges($, call, settings, needsModel, checkout, record)
+    if (reason === null) return await forget($, checkout, call.id)
+    await $.fs.write(path, JSON.stringify({ ...record, reason }))
+    if (record.reason !== reason) await warn($, call, `your shell command is refused: ${reason}. No commit with these files passes until then.`)
+  } catch (error) {
+    await warn($, call, `what your shell command wrote could not be told (${error?.message ?? error}). A \`git commit\` tries again.`)
+  }
+}
+
+// The commands of this session that run or are being compared, and the work of comparing.
+const live = new Set()
+const comparing = new Set()
+
+/** Resolves once the changes of the commands that have ended are found. */
+export async function compared() {
+  await Promise.all(comparing)
+}
+
+function inBackground($, work, id) {
+  const all = work.catch(() => {}).then(() => {
+    live.delete(id)
+    comparing.delete(all)
+  })
+  comparing.add(all)
+  $.session.waitUntil(all, { label: 'TDD comparison' })
+}
+
+async function settleAll($, call, settings, needsModel, states) {
+  await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, needsModel, checkout, record)))
+}
+
+async function forgetAll($, places, id) {
+  await Promise.all(places.map((checkout) => forget($, checkout, id)))
+}
+
+/** The state of the places before the command, or null when it can't be told: then the gate's text rules hold. */
+async function stateBefore($, id, settings, places, at, session) {
+  try {
+    const states = await snapshot($, id, settings.folders, JSON.stringify({ at, session }).slice(0, -1), places)
+    for (const [checkout, state] of states) states.set(checkout, { at, session, ...state })
+    return states
+  } catch {
+    await forgetAll($, places, id)
+    return null
+  }
+}
+
+/** Runs the command and has judged what it wrote. `needsModel(path)(before, after)` is that of a write. */
 export async function runCompared($, e, settings, needsModel, run) {
   const id = e.tool_use_id
-  const places = await placesOf($, e.command)
-  const before = await note($, id, settings.folders, places)
-  const at = await $.clock.now()
-  const [root] = await checkoutsOf($)
-  for (const place of places) await $.fs.write(`${place}/.tdd/running/${id}.json`, JSON.stringify({ at, tree: before.get(place).tree }))
-  await $.fs.write(`${root}/.tdd/compared/${id}`, '')
+  if (!/^[\w-]+$/.test(id ?? '')) return run()
+  const places = placesIn(e.command, await $.session.cwd(), await checkoutsOf($))
+  const [at, session] = [await $.clock.now(), await $.session.id()]
+  live.add(id)
+  const states = await stateBefore($, id, settings, places, at, session)
+  if (states === null) {
+    live.delete(id)
+    return run()
+  }
   let answer
   try {
     answer = await run()
   } finally {
-    for (const place of places) await $.fs.remove(`${place}/.tdd/running/${id}.json`)
-  }
-  const after = await note($, id, settings.folders, places)
-  const written = []
-  for (const checkout of places) {
-    for (const { file, old, now } of await changesIn($, checkout, before.get(checkout), after.get(checkout), settings)) {
-      if (await wroteSince($, checkout, file, at)) continue
-      const texts = { before: NONE.test(old) ? null : await sh($, SHOW, [checkout, old]), after: await sh($, SHOW, [checkout, now]) }
-      const call = { tool_use_id: `${id}-${written.length}`, agentId: e.agentId, file_path: `${checkout}/${file}` }
-      await runAndJudge($, call, { checkout, settings }, texts, needsModel(call.file_path), async () => null)
-      written.push(file)
+    const call = { id, agentId: e.agentId, at }
+    if (answer?.deny) inBackground($, forgetAll($, places, id), id)
+    // It goes on in the background: the next commit has judged what it wrote until then.
+    else if (answer?.result?.backgroundTaskId) live.delete(id)
+    else {
+      const ended = String(await $.clock.now())
+      await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${id}.done`, ended).catch(() => {})))
+      inBackground($, settleAll($, call, settings, needsModel, states), id)
     }
   }
-  if (written.length === 0) return answer
-  const text = `TDD check: this command wrote ${written.join(', ')}. Each is judged like an Edit.`
-  return { ...answer, context: [...(answer.context ?? []), text] }
+  return answer
+}
+
+/** Has judged what commands wrote whose comparison failed or whose session ended before it. */
+export async function compareLeft($, settings, needsModel) {
+  const [now, session] = [await $.clock.now(), await $.session.id()]
+  for (const checkout of await checkoutsOf($)) {
+    const folder = `${checkout}/.tdd/running`
+    const names = (await $.fs.exists(folder)) ? (await $.fs.list(folder)).map(({ name }) => name) : []
+    for (const name of names.filter((text) => text.endsWith('.json'))) {
+      const id = name.slice(0, -5)
+      const record = JSON.parse(await $.fs.read(`${folder}/${name}`))
+      const ended = names.includes(`${id}.done`) ? Number(await $.fs.read(`${folder}/${id}.done`)) : null
+      const isOver = ended === null ? now - record.at > COMMAND_LIFE : now - ended > COMPARE_LIFE
+      if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
+      await settle($, { id, at: record.at }, settings, needsModel, checkout, record)
+    }
+  }
 }

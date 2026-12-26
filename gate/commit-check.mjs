@@ -4,11 +4,13 @@
 // - Pytest has run each test file of the commit, with the content being committed. It compares the staged test files
 //   with the records that ../record/tdd_record.py leaves in .tdd/ran, and runs no test. How the tests ended doesn't
 //   matter, and a commit without test files needs nothing.
-// - With judgeInBackground, no write of Claude's that the commit holds is refused or without a verdict (verdicts.mjs).
+// - With judgeInBackground, no write of Claude's that the commit holds is refused or without a verdict (verdicts.mjs,
+//   compared.mjs).
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConfigError, isChecked, isSkipped, isTestFile } from '../hooks/config.js'
+import { ConfigError, isSkipped, isTestFile } from '../hooks/config.js'
+import { unjudgedWrites } from './compared.mjs'
 import { readConfig } from './project.mjs'
 import { heldBack, verdictsOf } from './verdicts.mjs'
 
@@ -55,36 +57,15 @@ function untested(files, config) {
   return found.length > 0 ? `run these test files as staged, then commit:\n- ${found.join('\n- ')}` : null
 }
 
-const RUNNING = 15 * 60_000
-
-/** EXPERIMENT: files that the command which commits, or one beside it, has just written (../hooks/compare.js). */
-function justWritten(files, config) {
-  const folder = join(top, '.tdd/running')
-  if (!config.compareShellWrites || !existsSync(folder)) return null
-  const env = { ...process.env, GIT_ALTERNATE_OBJECT_DIRECTORIES: join(top, '.tdd/compare/objects') }
-  const found = new Set()
-  for (const name of readdirSync(folder)) {
-    const { at, tree } = JSON.parse(readFileSync(join(folder, name), 'utf8'))
-    if (Date.now() - at > RUNNING) continue
-    const listed = execFileSync('git', ['ls-tree', '-r', '-z', '--full-tree', tree], { encoding: 'utf8', maxBuffer: 2 ** 30, env })
-    const before = new Map(listed.split('\0').map((line) => [line.split('\t')[1], line.split(/[ \t]/)[2]]))
-    for (const [path, blob] of files) {
-      const written = join(top, '.tdd/written', path)
-      const byMod = existsSync(written) && Number(readFileSync(written, 'utf8')) >= at
-      if (isChecked(path, config) && before.get(path) !== blob && !byMod) found.add(path)
-    }
-  }
-  if (found.size === 0) return null
-  return `the command that commits also wrote these files, so nothing has judged them. Commit in a command of its own:\n- ${[...found].join('\n- ')}`
-}
-
 async function problems() {
   const config = readConfig(top)
   if (!config.commitCheck.gitHook) return []
   const files = stagedFiles()
   const texts = new Map(files.map(([path, blob]) => [path, () => textOf(blob)]))
-  const held = config.judgeInBackground ? heldBack(await verdictsOf(top, texts)) : null
-  return [untested(files, config), held, justWritten(files, config)].filter((problem) => problem !== null)
+  if (!config.judgeInBackground) return [untested(files, config)].filter((problem) => problem !== null)
+  // In this order: it waits until the mod knows what the last commands wrote.
+  const held = heldBack(await verdictsOf(top, texts))
+  return [untested(files, config), held, unjudgedWrites(top, files, config)].filter((problem) => problem !== null)
 }
 
 try {

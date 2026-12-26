@@ -82,6 +82,10 @@ function heredocs(command, at, open, words) {
   return { out, at }
 }
 
+/** Whether part of the command may go on after it: a job of the shell (`&`), or a program that starts one. */
+export const leavesJobs = (text) =>
+  /(?<![&>|<\\])&(?![&>])/.test(text) || /(?<![\w./-])(?:setsid|nohup|disown|coproc|tmux|screen|systemd-run|daemonize|at|batch)(?=\s)/.test(text)
+
 /** The command without comments, with quoted text made harmless and pasted text left out. */
 export function shellText(command) {
   let out = ''

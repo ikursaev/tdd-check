@@ -12,7 +12,7 @@ const DEFAULTS = {
   judgeInBackground: true,
   newTests: { run: true, command: 'pytest -q', seconds: 60 },
   blockShellWrites: true,
-  compareShellWrites: false,
+  compareShellWrites: true,
   commitCheck: {
     session: true,
     gitHook: false,
@@ -106,6 +106,9 @@ export const isChecked = (path, settings) =>
 
 /** Whether pytest takes the file for a test file by its name. */
 export const isTestFile = (path) => /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/.test(path)
+
+/** Whether the mod finds what shell commands wrote by comparing the checked folders. It judges only in the background. */
+export const comparesShellWrites = (settings) => settings.compareShellWrites && settings.blockShellWrites && settings.judgeInBackground
 
 /** Whether a shell command holds a git commit. */
 export const commits = (command) => /\bgit\b[^;&|\n]*\scommit\b/.test(command)

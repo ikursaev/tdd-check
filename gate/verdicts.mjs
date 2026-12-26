@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { JUDGE_LIFE } from '../hooks/records.js'
+import { commandsIn, isComparing } from './compared.mjs'
 
 // Less than the hooks' own time in settings.json (../install.mjs).
 const WAIT = 60_000
@@ -39,13 +40,22 @@ const pendingIn = (checkout) => readAll(join(checkout, '.tdd/pending')).map(([, 
 const refusalsIn = (checkout) =>
   readAll(join(checkout, '.tdd/refused')).map(([name, { entries }]) => [name.replaceAll('\\', '/').replace(/\.json$/, ''), entries])
 
-/** What `pending` lists once no judge is at work on it any more or the time is up. */
-async function settled(pending) {
+/**
+ * What `pending` lists once no judge is at work on it any more, and the mod knows what the last commands wrote in the
+ * checkouts, or the time is up.
+ */
+async function settled(checkouts, pending) {
   const isAwaited = ({ at, failed }) => failed === undefined && Date.now() - at < JUDGE_LIFE
   const end = Date.now() + WAIT
-  while (Date.now() < end && pending().some(isAwaited)) await sleep(STEP)
+  while (Date.now() < end && (checkouts.some(isComparing) || pending().some(isAwaited))) await sleep(STEP)
   return pending()
 }
+
+/** Commands that have ended and whose writes nobody could judge, like pending records. */
+const leftIn = (checkout) =>
+  commandsIn(checkout)
+    .filter(({ ended, reason }) => ended !== null || reason !== undefined)
+    .map((command) => ({ ...command, agent: null, file: 'files that a shell command wrote', failed: command.reason ?? 'the comparison failed' }))
 
 /** The refused writes. Those of a file that is back to its earlier or its committed text are over and removed. */
 function refusedIn(checkout) {
@@ -67,8 +77,9 @@ export async function verdictsIn(checkouts, concerns) {
   const hasRun = (checkout) => ({ file, before }) => textOf(join(checkout, file)) !== before
   const pending = () => checkouts.flatMap((checkout) => pendingIn(checkout).filter(hasRun(checkout))).filter(concerns)
   // In this order: a verdict that comes in between shows up as a refusal.
-  const unjudged = await settled(pending)
-  return { refused: checkouts.flatMap(refusedIn).filter(concerns), unjudged }
+  const unjudged = await settled(checkouts, pending)
+  const left = checkouts.flatMap(leftIn).filter(concerns)
+  return { refused: checkouts.flatMap(refusedIn).filter(concerns), unjudged: [...unjudged, ...left] }
 }
 
 /**
@@ -77,7 +88,7 @@ export async function verdictsIn(checkouts, concerns) {
  */
 export async function verdictsOf(checkout, texts) {
   const holds = (file, before) => texts.has(file) && texts.get(file)() !== before
-  const unjudged = await settled(() => pendingIn(checkout).filter(({ file, before }) => holds(file, before)))
+  const unjudged = await settled([checkout], () => pendingIn(checkout).filter(({ file, before }) => holds(file, before)))
   const refused = refusalsIn(checkout).filter(([file, entries]) => holds(file, entries[0].before))
   return { refused: refused.flatMap(([file, entries]) => entries.map((entry) => ({ ...entry, file }))), unjudged }
 }

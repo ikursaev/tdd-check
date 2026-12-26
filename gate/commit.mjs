@@ -78,19 +78,29 @@ function commitFolders(command, cwd) {
   return folders
 }
 
-/** Whether the git hook of a checkout asks for the verdicts. Git runs the copy that the checkout holds. */
-function hookAsksVerdicts(checkout) {
+/** Whether the git hook of a checkout uses a file of the check. Git runs the copy that the checkout holds. */
+function hookUses(checkout, name) {
   const check = join(checkout, '.claude/skills/tdd-check/gate/commit-check.mjs')
-  return existsSync(check) && readFileSync(check, 'utf8').includes('verdicts.mjs')
+  return existsSync(check) && readFileSync(check, 'utf8').includes(name)
+}
+
+/** The checkouts the command commits in, or null when its text doesn't tell. */
+const commitCheckouts = (command, checkouts, cwd) =>
+  commitFolders(command, cwd)?.map((folder) => holderOf(realPath(folder), checkouts)).filter((checkout) => checkout !== undefined) ?? null
+
+/** Whether a git hook holds the commit of a file that the same command wrote. One from before 4.2 doesn't. */
+export function hookKnowsWrites(command, project, config, { cwd }) {
+  const checkouts = checkoutsOf(project)
+  const held = commitCheckouts(command, checkouts, cwd) ?? checkouts
+  return config.commitCheck.gitHook && held.every((checkout) => hookUses(checkout, 'compared.mjs'))
 }
 
 /** Why the verdicts on earlier writes hold a commit back, or null. `isAsked` picks the checkouts that count. */
 async function verdictRefusal(command, project, { cwd, session }, isAsked) {
   const checkouts = checkoutsOf(project)
-  const folders = commitFolders(command, cwd)
   // Where the command may commit anywhere, the session answers for its own writes, those of its agents included.
-  const held = folders?.map((folder) => holderOf(realPath(folder), checkouts)).filter((checkout) => checkout !== undefined)
-  const { refused, unjudged } = await verdictsIn((held ?? checkouts).filter(isAsked), (record) => held !== undefined || record.session === session)
+  const held = commitCheckouts(command, checkouts, cwd)
+  const { refused, unjudged } = await verdictsIn((held ?? checkouts).filter(isAsked), (record) => held !== null || record.session === session)
   return heldBack({ refused, unjudged }, ' in a call of their own')
 }
 
@@ -111,5 +121,5 @@ export async function commitRefusal(command, history, project, config, call) {
     if (untested !== null) return untested
   }
   if (!config.judgeInBackground || !call || !commits(text)) return null
-  return verdictRefusal(command, project, call, (checkout) => !isHooked || !hookAsksVerdicts(checkout))
+  return verdictRefusal(command, project, call, (checkout) => !isHooked || !hookUses(checkout, 'verdicts.mjs'))
 }

@@ -2,7 +2,7 @@
 
 Test-driven development for Claude Code. Refuses production code that no failing test asked for. Rules and prompt come from [Probity](https://github.com/nizos/probity), which isn't required.
 
-- **Mod** (`hooks/`): judges each write from inside the session, in the background.
+- **Mod** (`hooks/`): judges each write from inside the session, in the background, those of shell commands included.
 - **Gate** (`gate/`): project hooks that refuse writes the mod didn't see, and commits of writes it refused. Needed because Claude Code silently skips a mod that fails to load.
 
 ## Install
@@ -35,10 +35,10 @@ If a project has the copy and you have the plugin, only the plugin loads. `/plug
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
 | Same, Python: only imports, comments or deletions, or one new test | Passes without the model. |
 | Write or Edit that adds a Python test | The new test runs at once; the agent sees the result. |
-| Shell command | Refused if its text looks like a write to a checked folder. |
+| Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
 
-All git worktrees of the project are covered. Files outside it are not, nor are commands that start with `cd <absolute path outside> &&`.
+All git worktrees of the project are covered. Files outside it are not.
 
 If the gate fails, the call is blocked. `disableAllHooks` turns everything off.
 
@@ -50,6 +50,19 @@ A write runs at once and is judged meanwhile, usually within 5 seconds. If it is
 - **No verdict** (API error, closed app, ended session): the write stays unjudged. The next `git commit` that Claude runs asks the model again, from any session.
 
 With `judgeInBackground: false`, each write waits for its verdict and a refused one never runs.
+
+## Shell commands
+The mod compares the checked folders before and after each command, so what a command's text says doesn't matter. It adds about 0.04 seconds per command with 6,000 checked files; the second look happens while the agent goes on.
+
+- **Judged:** each file with a new text. Not deleted or moved files, texts that come from a commit, a merge or the stash, the agent's own edits meanwhile, and binary files.
+- **Many files:** when more than 10 need the model, none is judged. Their commit is refused until the command is undone or done in smaller steps.
+- **Which folders:** those of the checkout the command starts in, and of the worktrees it names.
+- **Write and commit in one command:** the git hook refuses the commit. Without `gitHook`, a command that names `git commit` keeps the text rules.
+- **When the comparison fails:** before the command, the text rules hold. After it, a commit of what changed since is refused, and the next `git commit` that Claude runs compares again.
+
+The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background, commands that start a job (`&`, `setsid`, `nohup`), and with `compareShellWrites: false` or `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&`.
+
+Not seen: a script that writes to a worktree its command doesn't name. Changes that another program makes while a command runs are taken for the command's.
 
 ## Settings
 `tdd.config.json` at the top of the project. Defaults:
@@ -65,6 +78,7 @@ With `judgeInBackground: false`, each write waits for its verdict and a refused 
     "seconds": 60
   },
   "blockShellWrites": true,
+  "compareShellWrites": true,
   "commitCheck": {
     "session": true,
     "gitHook": false,
@@ -82,8 +96,9 @@ With `judgeInBackground: false`, each write waits for its verdict and a refused 
 - `judgeInBackground`: see [Verdicts](#verdicts).
 - `newTests`: runs the tests a write adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`.
 - `blockShellWrites`: `false` allows shell writes to checked folders, unchecked.
+- `compareShellWrites`: see [Shell commands](#shell-commands). `false` leaves only the text rules.
 - `commitCheck`: see [Commits](#commits).
-- `skip`: files every check ignores, unless they match `exclude`. `*` stops at a slash, `**` doesn't. Shell commands are judged by folder only.
+- `skip`: files every check ignores, unless they match `exclude`. `*` stops at a slash, `**` doesn't. The text rules look at folders only.
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
@@ -102,7 +117,7 @@ Neither looks at whether the tests passed.
 
 `gitHook` runs no tests. It sees commits made by scripts too, and text that only mentions a commit never triggers it. In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
 
-With `gitHook`, the gate refuses Claude's `git commit` in a clone without the hook, `--no-verify`, and changes to `core.hooksPath`. It ignores quoted text, but doesn't look into scripts. In a worktree whose copy is older than 4.1, the gate asks for the verdicts itself.
+With `gitHook`, the gate refuses Claude's `git commit` in a clone without the hook, `--no-verify`, and changes to `core.hooksPath`. It ignores quoted text, but doesn't look into scripts. In a worktree whose copy is older than 4.1, the gate asks for the verdicts itself. With a copy older than 4.2, a command that names `git commit` keeps the text rules.
 
 ## Files written
 `.tdd/` in each checkout, ignored by git:
@@ -110,6 +125,9 @@ With `gitHook`, the gate refuses Claude's `git commit` in a clone without the ho
 - `pending/`: writes without a verdict, with the prompt for the model. Deleted once judged.
 - `refused/`: refused writes that still stand.
 - `ran/`: which content of each test file pytest last ran, with `gitHook`.
+- `running/`: the state before each shell command, deleted once its changes are known.
+- `compare/`: git's fingerprints of the checked folders, renewed daily.
+- `written/`: when each file was last judged.
 - `usage/`: create it to log each model call's verdict and tokens. Logs may quote your code.
 
 ## Develop

@@ -5,8 +5,8 @@
 // judges a write before it runs, or in the background while the agent goes on (background.js).
 import { adoptOrphans, runAndJudge } from './background.js'
 import { checkoutOf, settingsOf } from './checkout.js'
-import { noteWrite, runCompared } from './compare.js'
-import { ConfigError, commits } from './config.js'
+import { compareLeft, compared, noteWrite, runCompared } from './compare.js'
+import { ConfigError, commits, comparesShellWrites } from './config.js'
 import { askModel, promptFor } from './judge.js'
 import { codeLines, isMechanicalEdit } from './mechanical.js'
 import { withNewTests } from './new-tests.js'
@@ -65,7 +65,7 @@ async function checkWrite($, e, next, place) {
   const run = async () => {
     await leaveMarker($, e, place.checkout)
     hasRun = true
-    if (place.settings.compareShellWrites) await noteWrite($, place.checkout, e.file_path.slice(place.checkout.length + 1))
+    if (comparesShellWrites(place.settings)) await noteWrite($, place.checkout, e.file_path.slice(place.checkout.length + 1))
     return withNewTests($, e, place, texts, await next(e))
   }
   try {
@@ -86,33 +86,23 @@ async function onWrite($, e, next) {
     throw error
   }
   if (place === null) return next(e)
+  await compared()
   return checkWrite($, e, next, place)
 }
 
-/** Compares the checked folders before and after the command. Where that fails, the gate's text rules hold. */
-async function compareAndRun($, e, next, settings) {
-  let answer
-  const run = async () => (answer = await next(e))
-  try {
-    return await runCompared($, e, settings, needsModel, run)
-  } catch (error) {
-    if (answer === undefined) return next(e)
-    const text = `TDD check: what this command wrote could not be told (${error?.message ?? error}).`
-    return { ...answer, context: [...(answer.context ?? []), text] }
-  }
+/** Before a commit. The gate and the git hook wait for the verdicts and refuse the commit without them. */
+async function judgeLeft($, settings) {
+  if (comparesShellWrites(settings)) await compareLeft($, settings, needsModel)
+  if (settings.judgeInBackground) await adoptOrphans($)
 }
 
-/** Before a commit. The gate, which runs after this, waits for the verdicts and refuses the commit without them. */
 async function onCommand($, e, next) {
-  if (commits(e.command)) {
-    // Whatever goes wrong here, the gate decides.
-    await settingsOf($)
-      .then((settings) => settings.judgeInBackground && adoptOrphans($))
-      .catch(() => {})
-  }
+  await compared()
+  // Whatever goes wrong here, the gate decides.
   const settings = await settingsOf($).catch(() => null)
-  const isCompared = settings?.compareShellWrites && settings.blockShellWrites && settings.judgeInBackground
-  return isCompared && !e.run_in_background ? compareAndRun($, e, next, settings) : next(e)
+  if (settings !== null && commits(e.command)) await judgeLeft($, settings).catch(() => {})
+  if (settings === null || !comparesShellWrites(settings) || e.run_in_background) return next(e)
+  return runCompared($, e, settings, needsModel, async () => next(e))
 }
 
 export function register(on) {

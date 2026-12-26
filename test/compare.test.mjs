@@ -1,0 +1,351 @@
+// The comparison of shell commands (../hooks/compare.js): real commands, files, git and hooks, through the mod's own
+// code. Only the session and the model are replaced. The model passes everything, unless told otherwise.
+import assert from 'node:assert/strict'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, beforeEach, test } from 'node:test'
+import { register } from '../hooks/register.js'
+
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-compare-')))
+const main = join(scratch, 'main')
+const [w, other] = [join(main, 'build/wt/w'), join(main, 'build/wt/other')]
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+const env = { ...process.env, CLAUDE_PROJECT_DIR: main, CLAUDE_CODE_SESSION_ID: 's1', GIT_EDITOR: 'true' }
+for (const name of Object.keys(env)) if (/^(GIT_(?!EDITOR)|PRE_COMMIT$)/.test(name)) delete env[name]
+for (const who of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${who}_NAME`]: 't', [`GIT_${who}_EMAIL`]: 't@example.invalid' })
+
+const sh = (command, cwd = main, more = {}) => spawnSync('bash', ['-c', command], { cwd, env: { ...env, ...more }, encoding: 'utf8' })
+const put = (name, text, root = main) => {
+  mkdirSync(dirname(join(root, name)), { recursive: true })
+  writeFileSync(join(root, name), text)
+}
+const configure = (more = {}) => put('tdd.config.json', JSON.stringify({ commitCheck: { gitHook: true }, ...more }))
+
+mkdirSync(main)
+sh('git init -q -b main')
+execFileSync('node', [join(import.meta.dirname, '../install.mjs'), main, '--yes', '--git-hook'], { env })
+configure()
+put('.gitignore', '__pycache__/\nbuild/\n')
+put('src/a.py', 'def a():\n    return 1\n')
+put('src/b.py', 'def b():\n    return 2\n')
+put('tests/test_a.py', 'def test_a():\n    assert True\n')
+put('webapp/src/x.ts', 'export const x = 1\n')
+sh('git add -A && git commit -qnm base && git tag base && git worktree add -q -b side build/wt/w && git worktree add -q --detach build/wt/other')
+sh("printf 'def a():\\n    return 5\\n' > src/a.py; printf 'def s():\\n    return 1\\n' > src/s.py; git add -A; git commit -qnm side; git tag sidetip; git checkout -q --detach base", w)
+
+// What a test may change about the session.
+let world
+const written = (path) => path.slice(scratch.length + 1).replace('main/', '')
+beforeEach(() => {
+  sh('git merge --abort; git rebase --abort; git checkout -qf main; git reset -q --hard base; git clean -fdq; git stash clear; rm -rf .tdd build/x')
+  for (const root of [w, other]) sh('git reset -q --hard base; git clean -fdq; rm -rf .tdd', root)
+  world = { cwd: main, session: 's1', late: 0, judged: [], prompts: [], told: [], work: [], verdict: () => '{"kind":"pass","reason":""}', beforeRun: async () => {} }
+})
+
+const handlers = []
+register((event, filter, handler) => handlers.push([filter.tool, handler]))
+const $ = {
+  fs: {
+    exists: async (path) => existsSync(path),
+    read: async (path) => readFileSync(path, 'utf8'),
+    write: async (path, text) => (mkdirSync(dirname(path), { recursive: true }), writeFileSync(path, text)),
+    remove: async (path) => rmSync(path),
+    rename: async (from, to) => (mkdirSync(dirname(to), { recursive: true }), renameSync(from, to)),
+    list: async (path) => readdirSync(path).map((name) => ({ name })),
+  },
+  process: {
+    run: async (argv, options = {}) => {
+      await world.beforeRun(argv)
+      return new Promise((resolve) => {
+        const done = (error, stdout, stderr) => resolve({ exitCode: error ? (error.code ?? 1) : 0, stdout, stderr })
+        execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env, maxBuffer: 2 ** 28 }, done)
+      })
+    },
+  },
+  session: {
+    root: async () => main,
+    cwd: async () => world.cwd,
+    id: async () => world.session,
+    messages: async () => [],
+    append: async ({ message }) => world.told.push(message.content[0].text),
+    waitUntil: (work) => world.work.push(work),
+  },
+  clock: { now: async () => Date.now() + world.late },
+  model: {
+    complete: async ({ prompt }) => {
+      const text = prompt.map((block) => block.text).join('')
+      const file = written(/File: (.*)/.exec(text.split('## Pending action')[1])[1])
+      world.judged.push(file)
+      world.prompts.push(text)
+      return { isAnswered: true, text: world.verdict(file) }
+    },
+  },
+}
+const handlerOf = (tool) => handlers.find(([tools]) => tools.includes(tool))[1]
+
+/** Waits for what the mod does in the background. */
+async function quiet() {
+  while (world.work.length > 0) await Promise.all(world.work.splice(0))
+}
+
+/** The gate's answer for a call, as Claude Code asks for it after the mod. */
+function gate(command, tool_use_id) {
+  const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command }, tool_use_id, cwd: world.cwd, session_id: world.session })
+  const hook = 'bash "$CLAUDE_PROJECT_DIR"/.claude/skills/tdd-check/gate/tdd-gate.sh || exit 2'
+  const { status, stdout, stderr } = spawnSync('bash', ['-c', hook], { input, cwd: main, env, encoding: 'utf8' })
+  assert.equal(status, 0, stderr)
+  return stdout === '' ? null : JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason
+}
+
+let count = 0
+/** Runs a command as Claude would. `during` runs beside it. Returns { refused, stderr, status }. */
+async function bash(command, { during = async () => {}, result, ...more } = {}) {
+  const tool_use_id = `t${(count += 1)}`
+  const outcome = { refused: null }
+  const next = async () => {
+    outcome.refused = gate(command, tool_use_id)
+    if (outcome.refused !== null) return { deny: outcome.refused }
+    const run = new Promise((resolve) => execFile('bash', ['-c', command], { cwd: world.cwd, env }, (error, stdout, stderr) => resolve({ status: error?.code ?? 0, stderr })))
+    await during()
+    Object.assign(outcome, await run)
+    return { result: result ?? {} }
+  }
+  await handlerOf('Bash')($, { tool: 'Bash', command, tool_use_id, ...more }, next)
+  return outcome
+}
+
+async function edit(file, old_string, new_string) {
+  const e = { tool: 'Edit', file_path: join(main, file), old_string, new_string, tool_use_id: `t${(count += 1)}` }
+  await handlerOf('Edit')($, e, async () => (put(file, readFileSync(join(main, file), 'utf8').replace(old_string, () => new_string)), { result: 'ok' }))
+}
+
+const running = (root = main) => (existsSync(join(root, '.tdd/running')) ? readdirSync(join(root, '.tdd/running')) : [])
+const python = (body) => `python3 - <<'EOF'\n${body}\nEOF`
+
+/** Runs commands of which each has files judged: { name: [command, files, setup, cwd] }. */
+function judges(cases) {
+  for (const [name, [command, files, setup = () => {}, cwd = main]] of Object.entries(cases)) {
+    test(name, async () => {
+      setup()
+      world.cwd = cwd
+      const { refused } = await bash(command)
+      await quiet()
+      assert.equal(refused, null)
+      assert.deepEqual(world.judged.sort(), files)
+      assert.deepEqual([running(), running(w)], [[], []])
+    })
+  }
+}
+
+const onMain = () => sh("echo 'z = 1' > src/z.py; git add -A; git commit -qnm main")
+const conflict = () => sh('sed -i s/1/9/ src/a.py; git commit -qnam m')
+
+judges({
+  'arguments and inline code that only name checked files': ['node -e "process.argv.length" webapp/src/x.ts src/a.py', []],
+  'inline Python that reads': [python("import os; print(os.path.getmtime('tests/test_a.py'), 'git commit --no-verify')"), []],
+  'a script that writes elsewhere': [python(`open('${scratch}/other.txt','w').write('tests/test_a.py = 1')`), []],
+  'a write to a folder of the same name that is not checked': ['echo y >> webapp/src/x.ts', []],
+  'an undo': ['git checkout -- src/a.py', [], () => put('src/a.py', 'x = 1\n')],
+  'a deletion and a move': ['rm src/b.py; git mv src/a.py src/c.py', []],
+})
+
+judges({
+  'a redirect, sed and inline Python': [`echo "x = 1" > src/new.py; sed -i s/2/3/ src/b.py; ${python("open('src/a.py','a').write('x = 1\\n')")}`, ['src/a.py', 'src/b.py', 'src/new.py']],
+  'a script that names no folder': ['python3 build/x/w.py', ['src/a.py'], () => put('build/x/w.py', "import os\nopen(os.path.join('sr' + 'c', 'a.py'), 'a').write('x = 1\\n')\n")],
+  'a patch': ['git apply build/x/p.diff', ['src/a.py'], () => put('build/x/p.diff', '--- a/src/a.py\n+++ b/src/a.py\n@@ -1,2 +1,2 @@\n def a():\n-    return 1\n+    return 7\n')],
+  'a file from another commit': ['git checkout sidetip -- src/a.py', ['src/a.py']],
+  'a write from inside a checked folder': ['echo "x = 1" > c.py', ['src/c.py'], undefined, join(main, 'src')],
+  'a write to a file that had changes, then added to the index': ['echo "y = 2" >> src/a.py; git add -A', ['src/a.py'], () => put('src/a.py', 'x = 1\n')],
+  'a name with odd characters': ["echo 'x = 1' > 'src/ä b.py'", ['src/ä b.py']],
+  'a write to a worktree named by its path': ['cd build/wt/w && echo "x = 1" >> src/a.py', ['build/wt/w/src/a.py']],
+  'a write to a worktree named by its last name': ['cd ../w && echo "x = 1" >> src/a.py', ['build/wt/w/src/a.py'], undefined, other],
+  'a write to the main checkout from a worktree': ['cd ../../.. && echo "x = 1" >> src/a.py', ['src/a.py'], undefined, w],
+})
+
+judges({
+  'a merge': ['git merge -q --no-edit sidetip', [], onMain],
+  'a merge with a conflict': ['git merge -q --no-edit sidetip', [], conflict],
+  'a merge with a conflict, beside a write': ['git merge -q --no-edit sidetip; echo "x = 1" >> src/b.py', ['src/b.py'], conflict],
+  'the answer to a conflict': ["printf 'def a():\\n    return 14\\n' > src/a.py", ['src/a.py'], () => (conflict(), sh('git merge -q sidetip'))],
+  'a switch': ['git checkout -q sidetip', []],
+  'a rebase': ['git rebase -q sidetip', [], onMain],
+  'a rebase that stops at a conflict': ['git rebase -q sidetip', [], conflict],
+  'a cherry-pick and a reset': ['git cherry-pick sidetip && git reset -q --hard base', [], onMain],
+  'a stash that comes back, packed and with a new file': ['git stash pop -q', [], () => sh("echo 'x = 1' >> src/a.py; echo 'n = 1' > src/n.py; git stash -qu; git pack-refs --all")],
+  'a stash and its return in one': ['git stash -q && ls && git stash pop -q', [], () => sh("echo 'x = 1' >> src/a.py")],
+  'an import taken out': ["sed -i '/^import/d' src/a.py", [], () => put('src/a.py', 'import os\n\n\ndef a():\n    return 1\n')],
+})
+
+test('the command answers before its changes are looked for, and the next call waits for them', async () => {
+  await bash('true')
+  await quiet()
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  let snapshots = 0
+  world.beforeRun = async (argv) => {
+    if (argv.includes('src tests') && argv[2].includes('write-tree') && (snapshots += 1) === 2) await held
+  }
+  await bash('echo "x = 1" >> src/a.py')
+  assert.deepEqual([world.judged, running().length], [[], 3])
+  let isNext = false
+  const next = edit('src/b.py', 'return 2', 'return 8').then(() => (isNext = true))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(isNext, false)
+  release()
+  await next
+  await quiet()
+  assert.deepEqual(world.judged.sort(), ['src/a.py', 'src/b.py'])
+})
+
+test('a refused write holds the commit back until it is undone', async () => {
+  world.verdict = () => '{"kind":"violation","reason":"no failing test"}'
+  await bash('echo "x = 1" >> src/a.py; echo "y = 1" > notes.txt')
+  await quiet()
+  assert.match(world.told.join(), /src\/a\.py ran, but is refused: no failing test/)
+  assert.match((await bash('git add -A && git commit -qm x')).stderr, /undo or correct these refused writes/)
+  await bash('git checkout -q HEAD -- src/a.py')
+  await quiet()
+  assert.equal((await bash('git add -A && git commit -qm x')).status, 0)
+})
+
+test('text rules hold for what goes on after the call', async () => {
+  for (const command of ['(sleep 1; echo x >> src/a.py) >/dev/null 2>&1 &', 'setsid -f sh -c "echo x >> src/a.py"']) {
+    assert.match((await bash(command)).refused, /Edit\/Write/)
+  }
+  assert.match((await bash('echo x >> src/a.py', { run_in_background: true })).refused, /Edit\/Write/)
+  assert.equal((await bash('ls src > /dev/null 2>&1 && echo "a & b" > build/note')).refused, null)
+  await quiet()
+  assert.deepEqual(running(), [])
+})
+
+test('a command that writes and commits is refused at the commit', async () => {
+  assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
+  await quiet()
+  assert.equal((await bash('git commit -qam x')).status, 0)
+  assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qnam x')).refused, /--no-verify/)
+})
+
+test('without a git hook that knows the comparison, a commit keeps the text rules', async () => {
+  const both = 'echo "x = 1" >> src/a.py; git commit -qam x'
+  configure({ commitCheck: { session: false } })
+  assert.match((await bash(both)).refused, /Edit\/Write/)
+  configure()
+  put('.claude/skills/tdd-check/gate/commit-check.mjs', "import './verdicts.mjs'\n", w)
+  assert.match((await bash(`cd ${w} && ${both}`)).refused, /Edit\/Write/)
+  await quiet()
+})
+
+test('what was staged before the command can be committed, and so can anything by somebody else', async () => {
+  put('src/a.py', 'x = 1\n')
+  sh('git add -A')
+  put('src/a.py', 'x = 2\n')
+  assert.equal((await bash('git commit -qm x')).status, 0)
+  let theirs
+  const during = async () => {
+    put('src/b.py', 'mine = 1\n')
+    theirs = sh('git commit -qm y src/b.py', main, { CLAUDE_CODE_SESSION_ID: '' })
+  }
+  await bash('sleep 0.1', { during })
+  assert.equal(theirs.status, 0, theirs.stderr)
+})
+
+test('an Edit meanwhile is judged once', async () => {
+  await bash('echo "x = 1" >> src/b.py', { during: () => edit('src/a.py', 'return 1', 'return 8') })
+  await quiet()
+  assert.deepEqual(world.judged.sort(), ['src/a.py', 'src/b.py'])
+})
+
+test('of two commands at once, the last text of a file is judged, whichever ends first', async () => {
+  mkdirSync(join(main, 'build/x'), { recursive: true })
+  const short = bash('until grep -q "x = 1" src/a.py; do sleep 0.02; done')
+  while (!running().some((name) => name.endsWith('.json'))) await new Promise((resolve) => setTimeout(resolve, 5))
+  const long = bash('echo "x = 1" >> src/a.py; until [ -e build/x/go ]; do sleep 0.02; done; echo "x = 2" >> src/a.py; echo "y = 1" > src/new.py')
+  await short
+  await quiet()
+  assert.deepEqual(world.judged, ['src/a.py'])
+  put('build/x/go', '')
+  await long
+  await quiet()
+  assert.deepEqual(world.judged.sort(), ['src/a.py', 'src/a.py', 'src/new.py'])
+  assert.equal(world.prompts.some((text) => text.includes('x = 2')), true)
+  assert.deepEqual(running(), [])
+})
+
+test('more files than are judged for one command hold back their commit until most are undone', async () => {
+  const twelve = 'for i in $(seq 12); do echo "x = $i" > src/n$i.py; done'
+  await bash(twelve)
+  await quiet()
+  assert.deepEqual(world.judged, [])
+  assert.match(world.told.join(), /changed 12 files in the checked folders, and at most 10/)
+  assert.match((await bash('git add -A; git commit -qm x')).stderr, /changed 12 files[^]*- src\/n1\.py/)
+  await quiet()
+  assert.equal(world.told.length, 1)
+  await bash('rm src/n1.py src/n2.py src/n3.py')
+  assert.equal((await bash('git add -A; git commit -qm x')).status, 0)
+  await quiet()
+  assert.deepEqual([world.judged.length, running()], [9, []])
+})
+
+test('changes that need no model do not count, pictures are not judged, and a long text is refused', async () => {
+  for (let i = 0; i < 12; i += 1) put(`src/n${i}.py`, 'import os\n\nX = 1\n')
+  await bash(`sed -i '/^import/d' src/n*.py; printf 'a\\0b' > tests/picture.png`)
+  await quiet()
+  assert.deepEqual([world.judged, world.told, running()], [[], [], []])
+  await bash(`head -c 200001 /dev/zero | tr '\\0' x > tests/long.json`)
+  await quiet()
+  assert.match(world.told.join(), /tests\/long\.json, which is too long/)
+})
+
+test('when the state before cannot be told, the text rules hold', async () => {
+  world.beforeRun = async (argv) => assert.equal(argv.includes('src tests'), false)
+  assert.match((await bash('echo x >> src/a.py')).refused, /Edit\/Write/)
+  assert.equal((await bash('ls src')).refused, null)
+  assert.deepEqual(running(), [])
+})
+
+test('when the changes cannot be told, their commit waits until a git commit of Claude has them judged', async () => {
+  let snapshots = 0
+  world.beforeRun = async (argv) => {
+    if (argv[2]?.includes('write-tree')) assert.notEqual((snapshots += 1), 2, 'broken')
+  }
+  await bash('echo "x = 1" >> src/a.py')
+  await quiet()
+  assert.match(world.told.join(), /could not be told/)
+  assert.match(sh('git commit -qam x').stderr, /nothing has judged them[^]*- src\/a\.py/)
+  assert.equal((await bash('git commit -qam x')).status, 0)
+  await quiet()
+  assert.deepEqual([world.judged, running()], [['src/a.py'], []])
+})
+
+test('a commit has judged what a command wrote whose session ended, or that went on in the background', async () => {
+  await bash('echo "x = 1" >> src/a.py', { result: { backgroundTaskId: 'b1' } })
+  assert.deepEqual([world.judged, running().length], [[], 2])
+  world.session = 's2'
+  await bash('git commit -qm x --allow-empty')
+  await quiet()
+  assert.deepEqual([world.judged, running().length], [[], 2])
+  world.late = 16 * 60_000
+  await bash('git commit -qm x --allow-empty')
+  await quiet()
+  assert.deepEqual([world.judged, running()], [['src/a.py'], []])
+})
+
+test('the store of a day is made anew, but not under a command that runs', async () => {
+  await bash('true')
+  await quiet()
+  const born = join(main, '.tdd/compare/born')
+  const old = () => utimesSync(born, 0, Date.now() / 1000 - 3 * 86_400)
+  old()
+  put('.tdd/running/t0.json', '{}')
+  await bash('true', { during: async () => rmSync(join(main, '.tdd/running/t0.json')) })
+  await quiet()
+  const age = () => Date.now() - Number(sh(`stat -c %Y ${born} 2>/dev/null || stat -f %m ${born}`).stdout) * 1000
+  assert.equal(age() > 86_400_000, true)
+  await bash('echo "x = 1" >> src/a.py')
+  await quiet()
+  assert.equal(age() < 60_000, true)
+  assert.deepEqual(world.judged, ['src/a.py'])
+})

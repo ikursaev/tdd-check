@@ -2,15 +2,17 @@
 // PreToolUse hook (Bash, Write, Edit, NotebookEdit): the TDD gate of a Claude Code session.
 //
 // A write to a guarded file needs the marker that the mod (../hooks/register.js) leaves for each call it passed.
-// No marker means the mod didn't run, and the write is refused. Shell commands are held to tdd-rules.mjs
-// and commit.mjs. It starts no model. The entries in settings.json (../install.mjs) turn any failure of this
+// No marker means the mod didn't run, and the write is refused. Shell commands are held to commit.mjs, and to
+// tdd-rules.mjs where the mod doesn't compare what they write. It starts no model. The entries in settings.json (../install.mjs) turn any failure of this
 // script into a refusal.
 import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
-import { commitRefusal } from './commit.mjs'
+import { CONFIG, ConfigError, commits, comparesShellWrites, isChecked } from '../hooks/config.js'
+import { commitRefusal, hookKnowsWrites } from './commit.mjs'
+import { isCompared } from './compared.mjs'
 import { checkoutsOf, holderOf, isInside, readConfig, realPath } from './project.mjs'
+import { leavesJobs, shellText } from './shell-text.mjs'
 import { forbiddenCommands } from './tdd-rules.mjs'
 
 const NOT_LOADED =
@@ -97,16 +99,25 @@ async function reasonOf(check) {
   }
 }
 
-/** EXPERIMENT: whether the mod compares the checked folders before and after this call (../hooks/compare.js). */
-const isCompared = () =>
-  /^[A-Za-z0-9_-]+$/.test(payload.tool_use_id ?? '') && existsSync(join(checkoutsOf(project)[0], '.tdd/compared', payload.tool_use_id))
+/**
+ * Whether the mod tells what this call writes (../hooks/compare.js), so that its text doesn't matter. Not so for what
+ * goes on after the call, and for a commit that no git hook would hold when the same command wrote what it commits.
+ */
+function isCovered(command, config, call) {
+  const checkouts = checkoutsOf(project)
+  const holder = holderOf(realPath(call.cwd), checkouts)
+  const isSeen = (checkout) => isCompared(checkout, payload.tool_use_id)
+  if (!comparesShellWrites(config) || !(holder === undefined ? checkouts.some(isSeen) : isSeen(holder))) return false
+  const text = shellText(command)
+  return !leavesJobs(text) && (!commits(text) || hookKnowsWrites(command, project, config, call))
+}
 
 async function brokenRule(command) {
   const config = readConfig(project)
-  const rules = config.compareShellWrites && isCompared() ? [] : forbiddenCommands(config)
-  const broken = rules.find(({ match }) => match.test(command))
   const call = { cwd: payload.cwd ?? project, session: payload.session_id }
-  return broken?.reason ?? commitRefusal(command, history, project, config, call)
+  const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
+  if (broken !== undefined && !isCovered(command, config, call)) return broken.reason
+  return commitRefusal(command, history, project, config, call)
 }
 
 async function commandRefusal(command) {
