@@ -17,9 +17,9 @@ Both use the same TDD rules, and both read the session to see whether a failing 
 | Runs as | A mod inside the session, with a gate of hooks | A hook that starts a program for each call |
 | A write | Runs at once, judged meanwhile. A refused one must be undone (`judgeInBackground: false` judges first) | Judged first. A refused one never runs |
 | Files changed by shell commands | Judged like a write | Not judged by the TDD rule. Command patterns can block them |
-| New tests | Python: run at once, the agent and the judge see the result | The agent runs them |
-| Passes without the model | Python: imports, comments, deletions, one new test | Optional fast path for a new test: JavaScript, TypeScript, Python, C#, Ruby, PHP |
-| Commits | A git hook, also for commits from scripts: no refused or unjudged writes, and Claude's changed Python test files have run | Optional rule on the agent's commands: another command must have run before |
+| New tests | Python, JavaScript, TypeScript: run at once, the agent and the judge see the result | The agent runs them |
+| Passes without the model | Python, JavaScript, TypeScript: imports, comments, deletions, one new test | Optional fast path for a new test: JavaScript, TypeScript, Python, C#, Ruby, PHP |
+| Commits | A git hook, also for commits from scripts: no refused or unjudged writes, and Claude's changed test files have run (pytest, Vitest, Jest, `node --test`) | Optional rule on the agent's commands: another command must have run before |
 | Judge | Claude, the model you choose | Your agent's own login, or your own validator |
 | Settings | `tdd.config.json`, optional | `probity.config.ts`, required |
 
@@ -46,12 +46,14 @@ To remove it, uninstall the plugin. The commit check then does nothing any more;
 | Action | Rule |
 |---|---|
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
-| Same, Python: only imports, comments or deletions, or one new test | Passes without the model. |
-| Any of these that adds a Python test | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. |
+| Same, Python, JavaScript or TypeScript: only imports, comments or deletions, or one new test | Passes without the model. In a file with JSX: only the imports and comments at its top, or one new test. |
+| Any of these that adds a test, see [Test runners](#test-runners) | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. |
 | Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
 
 All git worktrees of the project are covered. Files outside it are not.
+
+Edits in other languages always go to the model.
 
 If the gate fails, the call is blocked. `disableAllHooks` turns off the gate and the mod.
 
@@ -88,6 +90,7 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
   "newTests": {
     "run": true,
     "command": "pytest -q",
+    "jsCommand": null,
     "seconds": 60
   },
   "skip": {
@@ -100,22 +103,30 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 - `folders`: checked folders, tests included. Plain paths, no patterns.
 - `model`: judges the writes. A cheaper one is less careful.
 - `judgeInBackground`: see [Verdicts](#verdicts).
-- `newTests`: runs the tests that a write or a shell command adds: `command <file> -k <names>`, in the checkout, stopped after `seconds`. A command without `pytest` also turns off the rule that test files must have run before a commit.
+- `newTests`: runs the tests that a write or a shell command adds, stopped after `seconds`. See [Test runners](#test-runners).
+  - `command`: for Python, as `command <file> -k <names>`, in the checkout. One without `pytest` also turns off the rule that Python test files must have run before a commit.
+  - `jsCommand`: for JavaScript and TypeScript, in place of the command that is found: `yarn vitest run`, `npm test --`. One that names neither `vitest`, `jest` nor `--test` gets only the file, and turns off the same rule for these files.
 - `skip`: files every check ignores, unless they match `exclude`. `*` stops at a slash, `**` doesn't. The text rules look at folders only.
 
 `commitCheck`, `blockShellWrites`, `compareShellWrites` and `shellWrites`, from earlier versions, are ignored.
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
+## Test runners
+- **Python:** pytest, in files named `test_*.py` or `*_test.py`.
+- **JavaScript and TypeScript:** Vitest, Jest and `node --test`, in files named `*.test.*` or `*.spec.*` or in `__tests__`. The runner is the one the file imports, else the one in the nearest `package.json` that has Vitest or Jest. It runs in the folder of that `package.json`, from the project's `node_modules`. For `node --test`, options before `--test` in a script of `package.json` are kept, such as `--import tsx`.
+
+Tests of other runners, such as Playwright, aren't run and don't hold back a commit. Nor do those that take `test` from a file of the project, or that name no runner where `package.json` has both or none.
+
 ## Commits
 A git hook checks each commit, those from scripts included. It runs no tests.
 
 - **Verdicts:** no write of Claude's that the commit holds is refused or without a verdict. Applies to everyone who commits in the clone.
-- **Tests:** pytest ran each Python test file in the commit that holds a test, with the content being committed. Whether the tests passed doesn't matter. Applies to the commands of Claude's sessions. Other test runners aren't known yet.
+- **Tests:** its [runner](#test-runners) ran each test file in the commit that holds a test, with the content being committed. Whether the tests passed doesn't matter. Applies to the commands of Claude's sessions.
 
 In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
 
-The start of a session registers the hook in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorder of test runs on the `PYTHONPATH` of the session's commands, where pytest finds it. No file of the project changes. With a git older than 2.54, the session says so and Claude's commits are refused.
+The start of a session registers the hook in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorders of test runs in the environment of the session's commands: on `PYTHONPATH` for pytest and, if the project has a `package.json`, in `NODE_OPTIONS`. Every `node` of the session then loads a small file, which does nothing unless it runs tests. A command or script that sets `NODE_OPTIONS` must keep its value (`NODE_OPTIONS="$NODE_OPTIONS --experimental-vm-modules" jest`), or its run isn't recorded. No file of the project changes. With a git older than 2.54, the session says so and Claude's commits are refused.
 
 The gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook.*`. It ignores quoted text, but doesn't look into scripts.
 
@@ -124,7 +135,7 @@ The gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook
 - `passed/`: one marker per passed write, deleted on use.
 - `pending/`: writes without a verdict, with the prompt for the model. Deleted once judged.
 - `refused/`: refused writes that still stand.
-- `ran/`: which content of each test file pytest last ran.
+- `ran/`: which content of each test file last ran.
 - `running/`: the state before each shell command, deleted once its changes are known.
 - `compare/`: git's fingerprints of the checked folders, renewed daily.
 - `written/`: when each file was last judged.

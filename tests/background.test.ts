@@ -191,3 +191,37 @@ test('a new test that cannot be run changes nothing but the note', async ($, on)
   expect(String(result.context).includes('could not run test_one within 60 s')).toBe(true)
   expect(seen.files[TEST]).toBe(ONE)
 })
+
+const JS_TEST = '/repo/packages/a/src/[id].test.ts'
+
+test('a new JavaScript test is run by the runner of its package, in its folder', async ($, on) => {
+  const seen = session(on, () => PASS, { folders: ['packages'] })
+  seen.files['/repo/packages/a/package.json'] = '{"devDependencies": {"jest": "30"}}'
+  seen.files['/repo/package.json'] = '{"devDependencies": {"vitest": "5"}}'
+  const result = await $.tool.call(write(JS_TEST, "it('adds (1)', () => {})\nit('b', () => {})\n"))
+  expect(seen.commands[0].slice(3)).toEqual(['tdd-check', '--runTestsByPath', JS_TEST, '--testNamePattern=adds \\(1\\)|b'])
+  expect(seen.commands[0][2]).toContain('/tdd_record.cjs')
+  expect(seen.commands[0][2].endsWith('\njest "$@"')).toBe(true)
+  expect(seen.folders).toEqual(['/repo/packages/a'])
+  expect(result.context).toEqual(['TDD check ran adds (1), b (exit 1):\n1 failed'])
+  await $.tool.call(edit("it('b'", "import { it } from 'vitest'\nit('c', () => {})\nit('b'", JS_TEST))
+  expect(seen.commands[1].slice(4)).toEqual([JS_TEST, '--testNamePattern=c'])
+  expect(seen.folders[1]).toBe('/repo')
+  await $.tool.call(write('/repo/packages/b.test.mjs', "import test from 'node:test'\ntest('d', () => {})\n"))
+  expect(seen.commands[2].slice(4)).toEqual(['--test-name-pattern=d', '/repo/packages/b.test.mjs'])
+})
+
+test('without a plain name the whole file is run, and nothing without a known runner', async ($, on) => {
+  const seen = session(on, () => PASS, { folders: ['packages'] })
+  await $.tool.call(write(JS_TEST, "it('a', () => {})\n"))
+  await $.tool.call(write('/repo/packages/e2e.spec.ts', "import { test } from '@playwright/test'\ntest('a', () => {})\n"))
+  expect(seen.commands).toEqual([])
+  const each = "import { it } from 'vitest'\nit.each([1])('a %i', () => {})\n"
+  const result = await $.tool.call(write('/repo/packages/c.test.ts', each))
+  expect(seen.commands[0].slice(4)).toEqual(['/repo/packages/c.test.ts'])
+  expect(result.context).toEqual(['TDD check ran /repo/packages/c.test.ts (exit 1):\n1 failed'])
+  seen.files['/repo/tdd.config.json'] = JSON.stringify({ folders: ['packages'], newTests: { jsCommand: 'npm test --' } })
+  await $.tool.call(write('/repo/packages/d.test.ts', "it('a', () => {})\n"))
+  expect(seen.commands[1][2].endsWith('\nnpm test -- "$@"')).toBe(true)
+  expect(seen.commands[1].slice(4)).toEqual(['/repo/packages/d.test.ts'])
+})

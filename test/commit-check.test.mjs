@@ -1,7 +1,7 @@
-// The git hook in real repositories: registered by a session's start, with real commits and records of real pytest runs.
+// The git hook in real repositories: registered by a session's start, with real commits and records of real test runs.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -11,7 +11,7 @@ const PASSING = 'def test_a():\n    assert True\n'
 const FAILING = 'def test_a():\n    assert False\n'
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
 const outside = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }
-for (const name of Object.keys(outside)) if (/^(GIT_|PRE_COMMIT$|PYTEST_|PYTHONPATH$|TDD_)/.test(name)) delete outside[name]
+for (const name of Object.keys(outside)) if (/^(GIT_|PRE_COMMIT$|PYTEST_|PYTHONPATH$|TDD_|NODE_)/.test(name)) delete outside[name]
 // Of a session's commands, once a project has started one.
 let env = outside
 
@@ -240,4 +240,88 @@ test('a checkout that still has a copy from 4.x is checked too, and its pytest l
   assert.match(commit(project), /no run is recorded/)
   assert.match(pytest(project).stdout, /1 failed, 1 passed/)
   assert.equal(commit(project), null)
+})
+
+const RUNNERS = {
+  vitest: { command: ['vitest', 'run'], list: ['vitest', 'list'], text: "import { expect, it } from 'vitest'\nit('a', () => expect(1).toBe(2))\n" },
+  jest: { command: ['jest', '--runTestsByPath'], all: ['jest'], list: ['jest', '--listTests'], text: "it('a', () => expect(1).toBe(2))\n" },
+  node: { command: ['node', '--test'], file: 'src/[(]b[)]/[[]id[]].test.js', list: ['node', '--check', 'src/a.test.js'], text: "import { it } from 'node:test'\nit('a', () => { throw new Error('x') })\n" },
+}
+
+/** A project with JavaScript tests, whose session records their runs. */
+function jsRepository(runner, more = {}) {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "tdd js'-")))
+  git(project, 'init', '-q', '-b', 'main')
+  const type = runner === 'jest' ? {} : { type: 'module' }
+  put(project, { 'package.json': JSON.stringify({ ...type, devDependencies: { [runner]: '*' } }), '.gitignore': 'node_modules\n', ...more })
+  symlinkSync(join(PLUGIN, 'node_modules'), join(project, 'node_modules'))
+  env = startSession(project, outside).env
+  git(project, 'add', '-A')
+  assert.equal(git(project, 'commit', '-q', '-m', 'base').status, 0)
+  return project
+}
+
+/** Runs a program of the project. */
+function runIn(project, [program, ...args], more = {}) {
+  const { status, stdout, stderr } = spawnSync(program, args, { cwd: project, env: { ...env, PATH: `${join(PLUGIN, 'node_modules/.bin')}:${env.PATH}`, ...more }, encoding: 'utf8' })
+  return { status, said: stdout + stderr }
+}
+
+for (const [runner, { command, all = command, file = 'src/(b)/[id].test.js', list, text }] of Object.entries(RUNNERS)) {
+  test(`a commit needs its JavaScript test files run by ${runner}, with their present content`, () => {
+    const project = jsRepository(runner)
+    put(project, { 'src/a.test.js': text, 'src/(b)/[id].test.js': text })
+    assert.match(commit(project), /- src\/\(b\)\/\[id\]\.test\.js \(no run is recorded\)\n- src\/a\.test\.js \(no run is recorded\)\n[^]*NODE_OPTIONS/)
+    assert.equal(runIn(project, list).status, 0)
+    assert.equal(existsSync(join(project, '.tdd/ran')), false)
+    const { status, said } = runIn(project, [...command, file])
+    assert.equal(status, 1, said)
+    assert.deepEqual(readdirSync(join(project, '.tdd/ran/src')), ['(b)'])
+    const refused = commit(project)
+    assert.match(refused, /src\/a\.test\.js \(no run/)
+    assert.doesNotMatch(refused, /\[id\]/)
+    runIn(project, all)
+    put(project, { 'src/a.test.js': `${text}\n` })
+    assert.match(commit(project), /a\.test\.js \(changed since its last run/)
+    put(project, { 'src/a.test.js': text })
+    assert.equal(commit(project), null)
+  })
+}
+
+test('JavaScript test files that no known runner runs need no run', () => {
+  const { text } = RUNNERS.jest
+  const project = jsRepository('mocha')
+  put(project, { 'src/a.test.js': text })
+  assert.equal(commit(project), null)
+  const other = jsRepository('vitest')
+  put(other, { 'e2e/a.spec.ts': `import { test } from '@playwright/test'\n${text}`, 'src/__tests__/helper.js': 'export const a = 1\n' })
+  assert.equal(commit(other), null)
+  put(other, { 'src/a.test.js': text, 'tdd.config.json': '{"newTests": {"jsCommand": "npm test --"}}' })
+  assert.equal(commit(other), null)
+})
+
+test('a nested run is not recorded, nor one whose NODE_OPTIONS lost the recorder', () => {
+  const { command, text } = RUNNERS.node
+  const project = jsRepository('node')
+  put(project, { 'src/a.test.js': text })
+  for (const more of [{ PRE_COMMIT: '1' }, { TDD_CHECK_NESTED: '1' }, { NODE_OPTIONS: '--no-warnings' }]) {
+    assert.equal(runIn(project, command, more).status, 1)
+    assert.match(commit(project), /no run is recorded/, JSON.stringify(more))
+  }
+  runIn(project, command, { NODE_OPTIONS: `${env.NODE_OPTIONS} --no-warnings` })
+  assert.equal(commit(project), null)
+})
+
+test('node loads the recorder only in a project with a package.json, beside other options, and never when it is gone', () => {
+  assert.equal(repository() && env.NODE_OPTIONS, undefined)
+  const project = jsRepository('vitest')
+  const start = (plugin) => startSession(project, { ...outside, NODE_OPTIONS: '--no-warnings' }, plugin).env
+  assert.equal(start().NODE_OPTIONS, `--no-warnings --require="${join(PLUGIN, 'record/tdd_record.cjs')}"`)
+  assert.equal(start().TDD_CHECK_JS_RECORDS, '1')
+  put(project, { 'tdd.config.json': '{"newTests": {"jsCommand": "npm test --"}}' })
+  assert.deepEqual([start().NODE_OPTIONS, start().TDD_CHECK_JS_RECORDS], ['--no-warnings', undefined])
+  put(project, { 'tdd.config.json': '{}' })
+  const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-plugin-')))
+  for (const name of ['gate', 'hooks', 'package.json', '.claude-plugin']) cpSync(join(PLUGIN, name), join(plugin, name), { recursive: true })
+  assert.deepEqual([start(plugin).NODE_OPTIONS, start(plugin).TDD_CHECK_JS_RECORDS], ['--no-warnings', undefined])
 })

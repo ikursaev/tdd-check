@@ -2,15 +2,18 @@
 // Git pre-commit hook, registered by git-hook.mjs. Git runs it for a real commit only, whatever command or script
 // makes it. It wants two things:
 //
-// - In a session of Claude, whose runs are recorded: pytest has run each test file of the commit, with the content being
-//   committed. It compares the staged test files with the records that ../record/tdd_record.py leaves in .tdd/ran, and
-//   runs no test. How the tests ended doesn't matter, and a commit without test files needs nothing.
+// - In a session of Claude, whose runs are recorded: each test file of the commit has run, with the content being
+//   committed. It compares the staged test files with the records that the recorders in ../record leave in .tdd/ran, and
+//   runs no test. How the tests ended doesn't matter, and a commit without test files needs nothing. Nor does a
+//   JavaScript test file whose runner isn't known.
 // - With judgeInBackground, no write of Claude's that the commit holds is refused or without a verdict (verdicts.mjs,
 //   compared.mjs).
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConfigError, isSkipped, isTestFile } from '../hooks/config.js'
+import { ConfigError, isSkipped } from '../hooks/config.js'
+import * as javascript from '../hooks/javascript.js'
+import { TEST_FILE as PYTHON_TEST } from '../hooks/python.js'
 import { unjudgedWrites } from './compared.mjs'
 import { readConfig } from './project.mjs'
 import { heldBack, verdictsOf } from './verdicts.mjs'
@@ -30,8 +33,18 @@ function changedInMerge() {
 
 const textOf = (blob) => git('cat-file', 'blob', blob)
 
-/** Whether a staged file holds a test. A module can be named like a test file and hold none. */
-const holdsTests = (blob) => /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(textOf(blob))
+/** Whether a staged Python test file must have run. A module can be named like one and hold no test. */
+const needsPytest = ([path, blob]) => PYTHON_TEST.test(path) && /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(textOf(blob))
+
+/** Whether a staged JavaScript test file must have run: it holds a test, and its runs can be recorded. */
+function needsRunner([path, blob], { newTests }) {
+  if (!javascript.TEST_FILE.test(path)) return false
+  const text = textOf(blob)
+  if (javascript.testsIn(text).length === 0) return false
+  const files = javascript.foldersAbove(path).map((folder) => ({ folder, path: join(top, folder, 'package.json') }))
+  const packages = files.filter((file) => existsSync(file.path)).map((file) => ({ folder: file.folder, text: readFileSync(file.path, 'utf8') }))
+  return (javascript.testRunOf(text, packages, newTests.jsCommand)?.runner ?? null) !== null
+}
 
 /** The staged files as [path, blob], without deleted ones. In a merge, only those that match neither side. */
 function stagedFiles() {
@@ -52,11 +65,18 @@ function problemOf([path, blob]) {
   return readFileSync(record, 'utf8').trim() === blob ? null : `${path} (changed since its last run, or staged only in part)`
 }
 
+const KEEP_OPTIONS =
+  'A run of a JavaScript test is recorded through NODE_OPTIONS. A command or a script that sets it must keep what it holds: NODE_OPTIONS="$NODE_OPTIONS --more"'
+
 function untested(files, config) {
-  if (!process.env.TDD_CHECK_RECORDS) return null
-  const tests = files.filter(([path, blob]) => isTestFile(path) && !isSkipped(path, config) && holdsTests(blob))
-  const found = tests.map(problemOf).filter((problem) => problem !== null)
-  return found.length > 0 ? `run these test files as staged, then commit:\n- ${found.join('\n- ')}` : null
+  const { TDD_CHECK_RECORDS, TDD_CHECK_JS_RECORDS } = process.env
+  const checked = files.filter(([path]) => !isSkipped(path, config))
+  const problemsOf = (tests) => tests.map(problemOf).filter((problem) => problem !== null)
+  const python = problemsOf(TDD_CHECK_RECORDS ? checked.filter(needsPytest) : [])
+  const node = problemsOf(TDD_CHECK_JS_RECORDS ? checked.filter((file) => needsRunner(file, config)) : [])
+  if (python.length + node.length === 0) return null
+  const hint = node.length > 0 ? `\n${KEEP_OPTIONS}` : ''
+  return `run these test files as staged, then commit:\n- ${[...python, ...node].join('\n- ')}${hint}`
 }
 
 async function problems() {

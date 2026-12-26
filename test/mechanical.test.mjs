@@ -69,6 +69,6 @@ test('a new file passes only without code', () => {
   assert.equal(isMechanicalEdit('src/a.py', '', 'x = 1\n'), false)
 })
 
-test('only Python files pass', () => {
-  assert.equal(isMechanicalEdit('src/a.js', 'a\nb\n', 'a\n'), false)
+test('only Python, JavaScript and TypeScript files pass', () => {
+  assert.equal(isMechanicalEdit('src/a.css', 'a\nb\n', 'a\n'), false)
 })

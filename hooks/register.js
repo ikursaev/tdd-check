@@ -8,8 +8,10 @@ import { checkoutOf, settingsOf } from './checkout.js'
 import { compareLeft, compared, noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits } from './config.js'
 import { askModel, promptFor } from './judge.js'
-import { codeLines, isMechanicalEdit } from './mechanical.js'
-import { withNewTests } from './new-tests.js'
+import { TEST_FILE as JAVASCRIPT_TEST } from './javascript.js'
+import { isMechanicalEdit } from './mechanical.js'
+import { countAdded, withNewTests } from './new-tests.js'
+import { codeLines } from './python.js'
 
 const AGAIN = 'Send the same call again; if that fails too, stop and report it.'
 const UNMATCHED =
@@ -29,6 +31,8 @@ function textAfter(e, before) {
 }
 
 function addsOneTest(path, before, after) {
+  // `test(` can be any function in other files.
+  if (JAVASCRIPT_TEST.test(path)) return countAdded(path, before, after) === 1
   if (!path.endsWith('.py')) return false
   const count = (lines) => lines.filter((line) => /^\s*def test_/.test(line)).length
   const old = codeLines(before)

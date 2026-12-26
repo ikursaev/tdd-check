@@ -15,7 +15,7 @@ const [w, other] = [join(main, 'build/wt/w'), join(main, 'build/wt/other')]
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
 const env = { ...process.env, CLAUDE_PROJECT_DIR: main, CLAUDE_CODE_SESSION_ID: 's1', GIT_EDITOR: 'true' }
-for (const name of Object.keys(env)) if (/^(GIT_(?!EDITOR)|PRE_COMMIT$)/.test(name)) delete env[name]
+for (const name of Object.keys(env)) if (/^(GIT_(?!EDITOR)|PRE_COMMIT$|NODE_|TDD_)/.test(name)) delete env[name]
 for (const who of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${who}_NAME`]: 't', [`GIT_${who}_EMAIL`]: 't@example.invalid' })
 
 const sh = (command, cwd = main, more = {}) => spawnSync('bash', ['-c', command], { cwd, env: { ...env, ...more }, encoding: 'utf8' })
@@ -290,6 +290,19 @@ test('the run of a new test is recorded for the commit check', async () => {
   await quiet()
   assert.equal(world.told.join().trim().endsWith(join(import.meta.dirname, '../record')), true, world.told.join())
   configure()
+})
+
+test('a new JavaScript test is run and recorded after the command that wrote it, unless that ran tests', async () => {
+  const add = (name) => `printf "import { it } from 'node:test'\\nit('adds', () => { throw new Error('wrong') })\\n" > tests/${name}.test.mjs`
+  await bash(add('a'))
+  await quiet()
+  assert.match(world.told.join(), /^TDD check ran adds \(exit 1\):\n[^]*wrong/)
+  assert.equal(readFileSync(join(main, '.tdd/ran/tests/a.test.mjs'), 'utf8').trim(), sh('git hash-object tests/a.test.mjs').stdout.trim())
+  assert.deepEqual(world.judged, [])
+  world.told = []
+  await bash(`${add('b')}; npm test || true`)
+  await quiet()
+  assert.deepEqual(world.told, [])
 })
 
 test('more files than are judged for one command hold back their commit until most are undone', async () => {

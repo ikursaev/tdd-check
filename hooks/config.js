@@ -13,7 +13,7 @@ const DEFAULTS = {
   folders: ['src', 'tests'],
   model: 'opus',
   judgeInBackground: true,
-  newTests: { run: true, command: 'pytest -q', seconds: 60 },
+  newTests: { run: true, command: 'pytest -q', jsCommand: null, seconds: 60 },
   skip: { files: ['**/*.md'], exclude: [] },
 }
 
@@ -65,6 +65,7 @@ export function parseConfig(text) {
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
   demand(isText(model), 'model must be a text')
   demand(isText(newTests.command), 'newTests.command must be a text')
+  demand(newTests.jsCommand === null || isText(newTests.jsCommand), 'newTests.jsCommand must be a text, or null to have it found')
   const { seconds } = newTests
   demand(typeof seconds === 'number' && seconds >= 1 && seconds <= 600, 'newTests.seconds must be a number from 1 to 600')
   const switches = {
@@ -96,11 +97,12 @@ export function isSkipped(path, { skip }) {
 export const isChecked = (path, settings) =>
   settings.folders.some((folder) => path.toLowerCase().startsWith(`${folder.toLowerCase()}/`)) && !isSkipped(path, settings)
 
-/** Whether a command runs tests: with pytest, the only runner this check knows. */
-export const runsTests = (command) => command.includes('pytest')
+/** Whether a command runs pytest, the only runner of Python tests this check knows. */
+export const runsPytest = (command) => command.includes('pytest')
 
-/** Whether pytest takes the file for a test file by its name. */
-export const isTestFile = (path) => /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/.test(path)
+/** Whether a shell command runs tests, as far as its text tells. */
+export const runsTests = (command) =>
+  runsPytest(command) || /\b(?:vitest|jest)\b|\s--test(?=\s|$)|\b(?:npm|pnpm|yarn|bun)\b[^;&|\n]*\s(?:t|test)(?![\w./-])/.test(command)
 
 /** Whether a shell command holds a git commit. */
 export const commits = (command) => /\bgit\b[^;&|\n]*\scommit\b/.test(command)

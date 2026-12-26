@@ -2,7 +2,7 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 import * as stub from './session.ts'
-import { API_ERROR, FILE, type ModelReply, PASS, answer, edit } from './session.ts'
+import { API_ERROR, FILE, OLD, type ModelReply, PASS, answer, edit } from './session.ts'
 
 const session = (on: On, reply: (attempt: number) => ModelReply, config: object | string = {}) =>
   stub.session(on, reply, typeof config === 'string' ? config : { judgeInBackground: false, ...config })
@@ -36,9 +36,22 @@ test('an import edit and a single new test pass without the model', async ($, on
   expect(markers(seen).length).toBe(2)
 })
 
-test('a file that is not Python always goes to the model', async ($, on) => {
+test('an import edit and a single new test pass in JavaScript too, a test only in a test file', async ($, on) => {
+  const seen = session(on, () => PASS, { newTests: { run: false } })
+  seen.files['/repo/src/a.js'] = "import os from 'node:os'\n"
+  seen.files['/repo/src/a.test.js'] = "import { it } from 'vitest'\n"
+  await $.tool.call(edit("'node:os'\n", "'node:os'\nimport fs from 'node:fs'\n", '/repo/src/a.js'))
+  await $.tool.call(edit("'vitest'\n", "'vitest'\nit('adds', () => {})\n", '/repo/src/a.test.js'))
+  expect(seen.prompts.length).toBe(0)
+  await $.tool.call(edit("'node:os'\n", "'node:os'\ntest('adds', os)\n", '/repo/src/a.js'))
+  await $.tool.call(edit("'vitest'\n", "'vitest'\nit('a', () => {})\nit('b', () => {})\n", '/repo/src/a.test.js'))
+  expect(seen.prompts.length).toBe(2)
+})
+
+test('a file in another language always goes to the model', async ($, on) => {
   const seen = session(on, () => PASS)
-  await $.tool.call(edit('import os\n', '', '/repo/src/page.js'))
+  seen.files['/repo/src/page.css'] = OLD
+  await $.tool.call(edit('import os\n', '', '/repo/src/page.css'))
   expect(seen.prompts.length).toBe(1)
   expect(markers(seen).length).toBe(1)
 })
