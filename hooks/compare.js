@@ -221,7 +221,7 @@ async function judgeChanges($, call, settings, needsModel, checkout, before) {
   const asked = writes.filter(({ path, texts }) => needsModel(path)(texts.before, texts.after)).length
   if (asked > MOST_JUDGED) return tooMany(asked, MOST_JUDGED)
   // The judge must see how the tests of earlier commands ended.
-  if (asked > 0) await testsRun()
+  if (asked > 0) await Promise.all(testing)
   for (const [index, { file, now, path, texts }] of writes.entries()) {
     const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
     await runAndJudge($, write, { checkout, settings }, texts, needsModel(path), async () => null)
@@ -261,13 +261,9 @@ const live = new Set()
 const comparing = new Set()
 const testing = new Set()
 
-/** Resolves once the changes of the commands that have ended are found. */
+/** Resolves once the changes of the commands that have ended are found and their new tests have run. */
 export async function compared() {
   await Promise.all(comparing)
-}
-
-/** Resolves once the new tests of the commands so far have run. */
-export async function testsRun() {
   await Promise.all(testing)
 }
 

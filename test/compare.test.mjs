@@ -275,11 +275,11 @@ test('of two commands at once, the last text of a file is judged, whichever ends
 })
 
 test('new tests are run after the command that wrote them, and the next change waits for the result', async () => {
-  configure({ newTests: { command: 'sleep 0.3; echo 1 failed #' } })
+  configure({ newTests: { command: 'sleep 0.3; tail -n 1 src/a.py #' } })
   const add = "printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py"
   await bash(add)
-  await edit('src/a.py', 'return 1', 'return 8')
-  assert.match(world.told.join(), /ran test_new \(exit 0\):\n1 failed/)
+  await bash('sed -i s/1/8/ src/a.py')
+  assert.match(world.told.join(), /ran test_new \(exit 0\):\nreturn 1$/)
   await quiet()
   world.told = []
   await bash(`${add.replace('test_new', 'test_newer')}; pytest --version || true`)

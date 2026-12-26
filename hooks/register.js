@@ -5,7 +5,7 @@
 // judges a write before it runs, or in the background while the agent goes on (background.js).
 import { adoptOrphans, runAndJudge } from './background.js'
 import { checkoutOf, settingsOf } from './checkout.js'
-import { compareLeft, compared, noteWrite, runCompared, testsRun } from './compare.js'
+import { compareLeft, compared, noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits, comparesShellWrites } from './config.js'
 import { askModel, promptFor } from './judge.js'
 import { codeLines, isMechanicalEdit } from './mechanical.js'
@@ -87,7 +87,6 @@ async function onWrite($, e, next) {
   }
   if (place === null) return next(e)
   await compared()
-  await testsRun()
   return checkWrite($, e, next, place)
 }
 

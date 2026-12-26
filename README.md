@@ -34,7 +34,7 @@ If a project has the copy and you have the plugin, only the plugin loads. `/plug
 |---|---|
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
 | Same, Python: only imports, comments or deletions, or one new test | Passes without the model. |
-| Any of these that adds a Python test | The new test runs at once; the agent sees the result. After a shell command it comes a moment later, and not when the command ran tests itself. |
+| Any of these that adds a Python test | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. |
 | Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
 
