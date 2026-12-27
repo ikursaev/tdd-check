@@ -14,8 +14,10 @@ function join(folder, relative) {
 export async function repositoryOf($, root) {
   if (await $.fs.exists(`${root}/.git/HEAD`)) return `${root}/.git`
   if (!(await $.fs.exists(`${root}/.git`))) return null
-  const [, shared] = /^gitdir: (.+)\/worktrees\/[^/]+$/.exec((await $.fs.read(`${root}/.git`)).trim()) ?? []
-  if (shared === undefined) return null
+  const [, own] = /^gitdir: (.+)$/.exec((await $.fs.read(`${root}/.git`)).trim()) ?? []
+  if (own === undefined) return null
+  // The git folder of a worktree is inside the shared one, that of a submodule is a shared one itself.
+  const shared = own.replace(/\/worktrees\/[^/]+$/, '')
   return shared.startsWith('/') ? shared : join(root, shared)
 }
 
@@ -66,7 +68,9 @@ export async function checkoutsOf($) {
   const { root, repository } = await projectOf($)
   if (repository === null) return [root]
   const { stdout } = await $.process.run(['git', '-C', root, 'worktree', 'list', '--porcelain'])
-  return stdout.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [line.slice(9)] : []))
+  const [main, ...others] = stdout.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [line.slice(9)] : []))
+  // In a submodule and the like, git names the git folder in place of the main checkout.
+  return [...new Set([(await $.fs.exists(`${main}/.git`)) ? main : root, ...others])]
 }
 
 /**

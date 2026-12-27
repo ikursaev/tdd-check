@@ -43,7 +43,7 @@ const written = (path) => path.slice(scratch.length + 1).replace('main/', '')
 beforeEach(() => {
   sh('git merge --abort; git rebase --abort; git checkout -qf main; git reset -q --hard base; git clean -fdq; git stash clear; rm -rf .tdd build/x')
   for (const root of [w, other]) sh('git reset -q --hard base; git clean -fdq; rm -rf .tdd', root)
-  world = { cwd: main, session: 's1', late: 0, judged: [], prompts: [], told: [], work: [], verdict: () => '{"kind":"pass","reason":""}', beforeRun: async () => {} }
+  world = { root: main, cwd: main, session: 's1', late: 0, judged: [], prompts: [], told: [], work: [], verdict: () => '{"kind":"pass","reason":""}', beforeRun: async () => {} }
 })
 
 const handlers = []
@@ -67,7 +67,7 @@ const $ = {
     },
   },
   session: {
-    root: async () => main,
+    root: async () => world.root,
     cwd: async () => world.cwd,
     id: async () => world.session,
     messages: async () => [],
@@ -361,6 +361,18 @@ test('an edit of a notebook is judged once it ran, like the writes of a command'
   })
   await quiet()
   assert.deepEqual([refused, world.judged, running()], ['', ['src/n.ipynb'], []])
+})
+
+test('a checkout with its git folder elsewhere, like a submodule, is judged too', async () => {
+  const sub = join(main, 'build/sub')
+  sh(`git init -q --separate-git-dir ${scratch}/sub.git ${sub}`)
+  Object.assign(world, { root: sub, cwd: sub })
+  const path = join(sub, 'src/a.py')
+  await handlerOf('Write')($, { tool: 'Write', file_path: path, content: 'x = 1\n', tool_use_id: 'sub1' }, async () => (put('src/a.py', 'x = 1\n', sub), {}))
+  await quiet()
+  await handlerOf('Bash')($, { tool: 'Bash', command: 'make', tool_use_id: 'sub2' }, async () => (put('src/b.py', 'x = 2\n', sub), {}))
+  await quiet()
+  assert.deepEqual(world.judged, ['build/sub/src/a.py', 'build/sub/src/b.py'])
 })
 
 test('a command that writes and commits is refused at the commit', async () => {

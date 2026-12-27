@@ -24,6 +24,7 @@ all_names() {
     common=${line#gitdir: }
     [[ $common == /* ]] || common=$top/$common
     common=${common%/worktrees/*}
+    [[ $common == */.git ]] || return # a submodule and the like
   fi
   folder_names "${common%/.git}" || return
   for file in "$common"/worktrees/*/gitdir; do

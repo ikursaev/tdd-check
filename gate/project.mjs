@@ -13,14 +13,22 @@ export function realPath(path) {
 
 export const isInside = (path, folder) => path === folder || path.startsWith(folder + sep)
 
-export const isInGit = (folder) =>
-  existsSync(join(folder, '.git')) || (dirname(folder) !== folder && isInGit(dirname(folder)))
+/** The top of the checkout that `folder` is in, or undefined. */
+function topOf(folder) {
+  if (existsSync(join(folder, '.git'))) return folder
+  return dirname(folder) === folder ? undefined : topOf(dirname(folder))
+}
+
+export const isInGit = (folder) => topOf(folder) !== undefined
 
 /** The checkouts of the project in `folder`, the main one first. */
 export function checkoutsOf(folder) {
-  if (!isInGit(realPath(folder))) return [realPath(folder)]
+  const top = topOf(realPath(folder))
+  if (top === undefined) return [realPath(folder)]
   const list = execFileSync('git', ['-C', folder, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
-  return list.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [realPath(line.slice(9))] : []))
+  const [main, ...others] = list.split('\n').flatMap((line) => (line.startsWith('worktree ') ? [realPath(line.slice(9))] : []))
+  // In a submodule and the like, git names the git folder in place of the main checkout.
+  return [...new Set([existsSync(join(main, '.git')) ? main : top, ...others])]
 }
 
 /** The checkout that holds a real path. One worktree can lie inside another checkout: the longest one holds it. */

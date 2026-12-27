@@ -113,6 +113,15 @@ test('a project without git is guarded too', () => {
   assert.equal(write(project, path), null)
 })
 
+test('a checkout with its git folder elsewhere, like a submodule, is guarded by its own settings', () => {
+  const project = folder()
+  git(project, 'init', '-q', '--separate-git-dir', join(folder(), 'm'), '.')
+  configure(project, { folders: ['lib'] })
+  assert.match(write(project, join(project, 'lib/a.py')), /did not run/)
+  assert.match(run(project, 'echo x > lib/a.py'), /Edit\/Write/)
+  assert.equal(run(project, 'echo x > src/a.py'), null)
+})
+
 test('a shell write is refused unless it runs elsewhere', () => {
   const project = repository()
   const other = repository()
