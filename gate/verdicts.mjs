@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { JUDGE_LIFE, REFUSED_TEXTS } from '../hooks/records.js'
 import { LIST_HEAD, isKept } from '../hooks/refused-texts.js'
-import { isComparing, textOf } from './compared.mjs'
+import { isComparing } from './compared.mjs'
+import { textOf } from './project.mjs'
 
 // Less than the hooks' own time in ../hooks/hooks.json.
 const WAIT = 60_000

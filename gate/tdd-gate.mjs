@@ -5,14 +5,14 @@
 // No marker means the mod didn't run, and the write is refused. Shell commands are held to commit.mjs, and to
 // tdd-rules.mjs where the mod doesn't compare what they write. It starts no model. The entries in ../hooks/hooks.json
 // turn any failure of this script into a refusal.
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { placesIn } from '../hooks/compare.js'
 import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
 import { leavesJobs, shellText } from '../hooks/shell-text.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
-import { checkoutsOf, hasOwnGate, holderOf, readConfig, realPath } from './project.mjs'
+import { checkoutsOf, hasOwnGate, holderOf, readConfig, realPath, textOf } from './project.mjs'
 import { forbiddenCommands, WRITES_SETTINGS } from './tdd-rules.mjs'
 
 const NOT_LOADED =
@@ -54,7 +54,7 @@ function writeRefusal(path) {
   if (payload.tool_name === 'NotebookEdit' && isCompared(checkout, id)) return null
   if (!/^[A-Za-z0-9_-]+$/.test(id ?? '')) return NOT_LOADED
   const marker = join(checkout, '.tdd/passed', id)
-  if (!existsSync(marker) || readFileSync(marker, 'utf8') !== `${path}\n`) return NOT_LOADED
+  if (textOf(marker) !== `${path}\n`) return NOT_LOADED
   rmSync(marker)
   dropOldMarkers(dirname(marker))
   return null

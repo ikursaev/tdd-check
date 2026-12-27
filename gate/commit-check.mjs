@@ -9,13 +9,12 @@
 // - With judgeInBackground, no write of Claude's that the commit holds is refused or without a verdict (verdicts.mjs,
 //   compared.mjs).
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ConfigError, commandFor, isChecked, isSkipped, runsPytest } from '../hooks/config.js'
 import * as javascript from '../hooks/javascript.js'
 import { TEST_FILE as PYTHON_TEST } from '../hooks/python.js'
 import { unjudgedWrites } from './compared.mjs'
-import { readConfig } from './project.mjs'
+import { readConfig, textOf } from './project.mjs'
 import { heldBack, verdictsOf } from './verdicts.mjs'
 
 const DIFF = ['diff', '--cached', '--no-renames', '--ignore-submodules', '-z']
@@ -25,25 +24,25 @@ const top = git('rev-parse', '--show-toplevel').replace(/\n$/, '')
 
 /** The names that differ from the commit being merged in, or null outside a merge. */
 function changedInMerge() {
-  const path = git('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD').trim()
-  if (!existsSync(path)) return null
-  const [other] = readFileSync(path, 'utf8').split('\n')
+  const heads = textOf(git('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD').trim())
+  if (heads === null) return null
+  const [other] = heads.split('\n')
   return new Set(git(...DIFF, '--name-only', other).split('\0'))
 }
 
-const textOf = (blob) => git('cat-file', 'blob', blob)
+const stagedText = (blob) => git('cat-file', 'blob', blob)
 
 /** Whether a staged Python test file must have run. A module can be named like one and hold no test. */
 const needsPytest = ([path, blob], { newTests }) =>
-  PYTHON_TEST.test(path) && runsPytest(commandFor(path, newTests)) && /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(textOf(blob))
+  PYTHON_TEST.test(path) && runsPytest(commandFor(path, newTests)) && /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(stagedText(blob))
 
 /** Whether a staged JavaScript test file must have run: it holds a test, and its runs can be recorded. */
 function needsRunner([path, blob], { newTests }) {
   if (!javascript.TEST_FILE.test(path)) return false
-  const text = textOf(blob)
+  const text = stagedText(blob)
   if (javascript.testsIn(text).length === 0) return false
-  const files = javascript.foldersAbove(path).map((folder) => ({ folder, path: join(top, folder, 'package.json') }))
-  const packages = files.filter((file) => existsSync(file.path)).map((file) => ({ folder: file.folder, text: readFileSync(file.path, 'utf8') }))
+  const folders = javascript.foldersAbove(path).map((folder) => ({ folder, text: textOf(join(top, folder, 'package.json')) }))
+  const packages = folders.filter((one) => one.text !== null)
   return (javascript.testRunOf(text, packages, commandFor(path, newTests))?.runner ?? null) !== null
 }
 
@@ -61,9 +60,9 @@ function stagedFiles() {
 }
 
 function problemOf([path, blob]) {
-  const record = join(top, '.tdd/ran', path)
-  if (!existsSync(record)) return `${path} (no run is recorded)`
-  return readFileSync(record, 'utf8').trim() === blob ? null : `${path} (changed since its last run, or staged only in part)`
+  const ran = textOf(join(top, '.tdd/ran', path))
+  if (ran === null) return `${path} (no run is recorded)`
+  return ran.trim() === blob ? null : `${path} (changed since its last run, or staged only in part)`
 }
 
 const KEEP_OPTIONS =
@@ -86,7 +85,7 @@ async function problems() {
   if (!config.judgeInBackground) return [untested(files, config)].filter((problem) => problem !== null)
   // In this order: it waits until the mod knows what the last commands wrote.
   const checked = files.filter(([path]) => isChecked(path, config))
-  const held = heldBack(await verdictsOf(top, checked, textOf, config))
+  const held = heldBack(await verdictsOf(top, checked, stagedText, config))
   return [untested(files, config), held, unjudgedWrites(top, files, config)].filter((problem) => problem !== null)
 }
 

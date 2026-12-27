@@ -1,25 +1,16 @@
 // What the gate and the git hook need to know of the shell commands that ../hooks/compare.js compares: the records in
 // .tdd/running of a checkout.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { isChecked } from '../hooks/config.js'
+import { textOf } from './project.mjs'
 
 // The mod takes far less to compare. After this its session has ended.
 const COMPARE_LIFE = 30_000
 
-/** The text of a file, or null without one. The mod may take a record away at any time. */
-export const textOf = (path) => {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null
-    throw error
-  }
-}
-
 /** The commands that run or whose changes aren't judged yet, as { id, at, session, tree, reason, ended }. */
-export function commandsIn(checkout) {
+function commandsIn(checkout) {
   const folder = join(checkout, '.tdd/running')
   if (!existsSync(folder)) return []
   return readdirSync(folder).flatMap((name) => {

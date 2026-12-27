@@ -4,6 +4,16 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { CONFIG, parseConfig } from '../hooks/config.js'
 
+/** The text of a file, or null without one. The mod may take a record away at any time. */
+export function textOf(path) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null
+    throw error
+  }
+}
+
 /** The real path of a file that may not exist yet. */
 export function realPath(path) {
   if (existsSync(path)) return realpathSync(path)
@@ -11,7 +21,7 @@ export function realPath(path) {
   return parent === path ? path : join(realPath(parent), basename(path))
 }
 
-export const isInside = (path, folder) => path === folder || path.startsWith(folder + sep)
+const isInside = (path, folder) => path === folder || path.startsWith(folder + sep)
 
 /** The top of the checkout that `folder` is in, or undefined. */
 function topOf(folder) {
@@ -40,16 +50,12 @@ export const holderOf = (path, checkouts) =>
  * ConfigError when they can't be used.
  */
 export function readConfig(folder, checkouts = checkoutsOf(folder)) {
-  const tops = [holderOf(realPath(folder), checkouts) ?? folder, checkouts[0]]
-  const path = tops.map((top) => join(top, CONFIG)).find((file) => existsSync(file))
-  return parseConfig(path === undefined ? null : readFileSync(path, 'utf8'))
+  const own = holderOf(realPath(folder), checkouts) ?? folder
+  return parseConfig(textOf(join(own, CONFIG)) ?? textOf(join(checkouts[0], CONFIG)))
 }
 
 /**
  * Whether the project holds a copy of the check from before 5.0 and starts that one's gate. This one then stands aside:
  * a write's marker serves one gate.
  */
-export function hasOwnGate(project) {
-  const path = join(project, '.claude/settings.json')
-  return existsSync(path) && readFileSync(path, 'utf8').includes('skills/tdd-check/gate/')
-}
+export const hasOwnGate = (project) => textOf(join(project, '.claude/settings.json'))?.includes('skills/tdd-check/gate/') ?? false
