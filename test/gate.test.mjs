@@ -534,6 +534,14 @@ test('the end of a turn tells of refused writes also while a tdd.config.json is 
   assert.match(stderr, /- src\/a\.py: no failing test\n$/)
 })
 
+test('the end of a turn tells of refused writes also when a file has taken the place of the folder of one', () => {
+  const project = withRecord('refused')
+  mkdirSync(join(project, '.tdd/refused/src/b'))
+  writeFileSync(join(project, '.tdd/refused/src/b/c.py.json'), JSON.stringify({ entries: [{ id: 'x', at: 1, before: 'old', reason: 'r', agent: null, session: 's1' }] }))
+  writeFileSync(join(project, 'src/b'), 'x')
+  assert.match(stop(project)[1], /^- src\/a\.py: no failing test$/m)
+})
+
 test('the end of a turn waits for a verdict', () => {
   const project = withRecord('pending')
   put(join(project, 'r.json'), { entries: [{ id: 'w1', before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1' }] })

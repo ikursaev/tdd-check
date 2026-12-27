@@ -13,7 +13,7 @@ export const textOf = (path) => {
   try {
     return readFileSync(path, 'utf8')
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null
     throw error
   }
 }
