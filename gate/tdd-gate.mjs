@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { placesIn } from '../hooks/compare.js'
-import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
+import { CONFIG, ConfigError, commits, isChecked } from '../hooks/config.js'
 import { leavesJobs, shellText } from '../hooks/shell-text.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
@@ -24,13 +24,13 @@ const NOTEBOOK =
 const SETTINGS = `this changes ${CONFIG}, the settings of the TDD check. Without your approval it stays as it is.`
 const LEADING_CD =
   /^[ \t]*cd[ \t]+(?:--[ \t]+)?(?:([/][A-Za-z0-9_./-]*)|'([/][^'\r\n]*)'|"([/][^"$`\\\r\n]*)")[ \t]+&&(?!&)/
+// While the settings are wrong, any folder may be a checked one.
+const ANY_FOLDER = { folders: ['[\\w-]+'] }
 const DAY = 24 * 60 * 60 * 1000
 
 const payload = JSON.parse(readFileSync(0, 'utf8'))
 const project = process.env.CLAUDE_PROJECT_DIR || payload.cwd
 const cwd = payload.cwd ?? project
-// The check before Node (tdd-gate.sh) found that the command names tdd.config.json and can break no rule.
-const onlySettings = process.argv[2] === 'settings'
 
 const decision = (permissionDecision, reason) => ({ permissionDecision, permissionDecisionReason: `TDD check: ${reason}` })
 const denied = (reason) => decision('deny', reason)
@@ -112,11 +112,23 @@ const isCovered = (command, config, checkout) =>
   !payload.tool_input.run_in_background &&
   !leavesJobs(shellText(command))
 
+const ruleAgainst = (command, config) => forbiddenCommands(config).find(({ match }) => match.test(command))
+
+/** The settings that hold for the command in a checkout. Wrong ones stop only what may be a write or a commit. */
+async function settingsFor(command, checkout, checkouts) {
+  try {
+    return await readConfig(checkout, checkouts)
+  } catch (error) {
+    if (error instanceof ConfigError && !commits(command) && ruleAgainst(command, ANY_FOLDER) === undefined) return null
+    throw error
+  }
+}
+
 /** The reason of the first rule that the command breaks, or null. */
 async function brokenRule(command, places, checkouts) {
   for (const checkout of places) {
-    const config = await readConfig(checkout, checkouts)
-    const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
+    const config = await settingsFor(command, checkout, checkouts)
+    const broken = config === null ? undefined : ruleAgainst(command, config)
     if (broken !== undefined && !isCovered(command, config, checkout)) return broken.reason
   }
   return commitRefusal(command, project)
@@ -128,7 +140,7 @@ async function onCommand({ command, ws }) {
   if (typeof command !== 'string') throw new Error('tdd-gate: the call has no command')
   const checkouts = checkoutsOf(project)
   const places = placesOf(command, checkouts)
-  const reason = onlySettings ? null : await brokenRule(command, places, checkouts)
+  const reason = await brokenRule(command, places, checkouts)
   if (reason !== null) return denied(reason)
   return WRITES_SETTINGS.test(command) ? askFor(places, checkouts) : null
 }

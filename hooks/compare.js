@@ -9,7 +9,8 @@
 //                      text rules for a call that has one, and the git hook knows by it what nobody has judged yet.
 //                      Removed once the changes are found; one that stays holds back commits of what changed since.
 //                      `reason` says why it stays when that is for good, `goesOn` that the command does after its answer,
-//                      `failed` that the comparison did, until the next one.
+//                      `failed` that the comparison did, until the next one. `covers`: no write of the command escapes
+//                      the comparison, so the gate need not read its text (../gate/tdd-gate.sh).
 //   running/<id>.index git's own index before the command
 //   running/<id>.done  when the command ended
 //   written/<file>     "<time> <blob>": when the mod last knew of a write to the file, so that it isn't taken for
@@ -297,11 +298,13 @@ async function finish($, call, places, answer) {
 export async function runCompared($, e, run) {
   const id = e.tool_use_id
   if (!/^[\w-]+$/.test(id ?? '')) return run()
-  const named = await judgedInBackground($, placesIn(e.command, await $.session.cwd(), await checkoutsOf($)))
+  const all = placesIn(e.command, await $.session.cwd(), await checkoutsOf($))
+  const named = await judgedInBackground($, all)
   const [at, session, goesOn] = [await $.clock.now(), await $.session.id(), leavesJobs(shellText(e.command))]
+  const covers = named.length === all.length && !goesOn && !e.run_in_background && e.tool !== 'Monitor'
   live.add(id)
   try {
-    const places = await stateBefore($, id, named, { at, session, goesOn })
+    const places = await stateBefore($, id, named, { at, session, goesOn, covers })
     if (places === null) return await run()
     const call = { id, agentId: e.agentId, at, command: e.command }
     let answer

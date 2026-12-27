@@ -426,6 +426,24 @@ test('a text of the same length, written as fast as git\'s index, is seen before
   assert.equal((await bash('git commit -qam x')).stderr, '')
 })
 
+test('the record of a command says whether all that it may write is compared', async () => {
+  const covers = async (command, more = {}) => {
+    const tool_use_id = `t${(count += 1)}`
+    let record
+    const run = async () => ((record = JSON.parse(readFileSync(join(main, `.tdd/running/${tool_use_id}.json`), 'utf8'))), { result: {} })
+    await handlerOf('Bash')($, { tool: 'Bash', command, tool_use_id, ...more }, run)
+    return record.covers
+  }
+  assert.equal(await covers('cat src/a.py'), true)
+  assert.equal(await covers('make &'), false)
+  assert.equal(await covers('make', { run_in_background: true }), false)
+  assert.equal(await covers('make', { tool: 'Monitor' }), false)
+  assert.equal(await covers(`make ${w}`), true)
+  put('tdd.config.json', '{"judgeInBackground": false}', w)
+  assert.equal(await covers(`make ${w}`), false)
+  rmSync(join(w, 'tdd.config.json'))
+})
+
 test('a command that writes and commits is refused at the commit', async () => {
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
   await quiet()

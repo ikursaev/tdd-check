@@ -261,20 +261,24 @@ test('a skipped file needs no marker, unless it is excluded', () => {
   }
 })
 
-test('the shell check before Node finds the folders in any layout of the file', () => {
+test('Node starts for a command only when the mod does not compare all that it may write, or a rule may still hold', () => {
   const project = repository()
-  const layouts = [
-    '{"folders":["lib"]}',
-    '{\n  "model": "x",\n  "folders" : [\n    "a/b",\n    "lib"\n  ]\n}',
-    '{"folders": ["l\\u0069b"]}',
-  ]
-  for (const text of layouts) {
-    writeFileSync(join(project, 'tdd.config.json'), text)
-    assert.match(run(project, 'echo x > lib/a.py'), /Edit\/Write/, text)
-    assert.equal(run(project, 'echo x > src/a.py'), null, text)
+  mkdirSync(join(project, 'docs'))
+  mkdirSync(join(project, 'bin'))
+  writeFileSync(join(project, 'bin/node'), '#!/bin/sh\nexit 3\n', { mode: 0o755 })
+  const starts = (command, cwd = project) => {
+    const payload = { session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_1' }
+    return runHook('PreToolUse', project, payload, { tool: 'Bash', env: { ...process.env, PATH: `${join(project, 'bin')}:${process.env.PATH}` } }).status !== 0
   }
-  configure(project, { model: 'sonnet' })
-  assert.match(run(project, 'echo x > src/a.py'), /Edit\/Write/)
+  const record = (covers) => put(join(project, '.tdd/running/toolu_1.json'), { covers })
+  assert.equal(starts('ls'), true)
+  record(false)
+  assert.equal(starts('ls'), true)
+  record(true)
+  for (const command of ['ls', 'echo x > src/a.py', 'patch -p1 < x.diff']) assert.deepEqual([starts(command), starts(command, join(project, 'docs'))], [false, false], command)
+  for (const command of ['git commit -m x', 'git -c core.hooksPath=x pull', 'git config --remove-section hook.tdd-check', 'cp a TDD.config.json']) {
+    assert.equal(starts(command), true, command)
+  }
 })
 
 test('a key left out of tdd.config.json keeps its default', () => {
@@ -320,7 +324,8 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
   }
   writeFileSync(join(project, 'tdd.config.json'), '{')
   assert.match(run(project, 'git commit -m x'), /tdd\.config\.json can't be used/)
-  assert.equal(run(project, 'git status'), null)
+  assert.match(run(project, 'echo x > lib/a.py'), /tdd\.config\.json can't be used/)
+  for (const command of ['git status', 'cat src/a.py', 'cat tdd.config.json']) assert.equal(run(project, command), null, command)
   assert.equal(write(project, join(project, 'tdd.config.json')), null)
   assert.equal(write(project, join(folder(), 'a.md')), null)
 })
