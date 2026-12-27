@@ -86,7 +86,7 @@ async function problems() {
   if (!config.judgeInBackground) return [untested(files, config)].filter((problem) => problem !== null)
   // In this order: it waits until the mod knows what the last commands wrote.
   const checked = files.filter(([path]) => isChecked(path, config))
-  const held = heldBack(await verdictsOf(top, checked, textOf))
+  const held = heldBack(await verdictsOf(top, checked, textOf, config))
   return [untested(files, config), held, unjudgedWrites(top, files, config)].filter((problem) => problem !== null)
 }
 

@@ -1,6 +1,7 @@
 // The refused texts by their content, for the git hook (../gate/verdicts.mjs): a text that was refused goes into no
 // commit, whatever became of the file it was written to.
 import { repositoryOf } from './checkout.js'
+import { isChecked } from './config.js'
 import { REFUSED_TEXTS, save } from './records.js'
 
 /** Git's name for the text as the content of a file, or null when it has none. */
@@ -19,11 +20,21 @@ export async function refusedText($, checkout, file, text) {
   return (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)) : null
 }
 
-/** Whether HEAD has the text, in any file. Then somebody has decided to keep it. */
-export async function isCommitted($, checkout, file, text) {
-  if (text === null) return false
-  const argv = ['sh', '-c', 'git -C "$1" ls-tree -r HEAD | grep -qF "$2"', 'tdd-check', checkout, await blobOf($, checkout, file, text)]
-  return (await $.process.run(argv)).exitCode === 0
+// What lists the texts of HEAD for isKept.
+export const LIST_HEAD = ['-c', 'core.quotePath=false', 'ls-tree', '-r', 'HEAD']
+
+/** Whether HEAD, as listed, has the text in a checked file. Then somebody has decided to keep it. */
+export const isKept = (listing, blob, settings) =>
+  listing.split('\n').some((line) => {
+    const [fields, path] = line.split('\t')
+    return fields.split(' ')[2] === blob && isChecked(path, settings)
+  })
+
+export async function isCommitted($, { checkout, settings }, file, text) {
+  const blob = text === null ? null : await blobOf($, checkout, file, text)
+  if (blob === null) return false
+  const { stdout } = await $.process.run(['git', '-C', checkout, ...LIST_HEAD])
+  return isKept(stdout, blob, settings)
 }
 
 /** Notes what holds the text back, as { before, reason }, or with null that nothing does any more. */

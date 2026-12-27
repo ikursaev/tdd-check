@@ -56,12 +56,12 @@ function judge($, checkout, record, ran) {
  * What the refusals that stand on a file mean for its next write: the write is judged from the last text without any
  * of them, and a pass settles them all. A refused text counts as well when it came there by a move or from the stash.
  */
-async function standing($, checkout, file, before) {
+async function standing($, { checkout, settings }, file, before) {
   const entries = await refusalsOf($, checkout, file)
   const covered = entries.map(({ id }) => id)
   const held = heldBy(entries) ?? (await refusedText($, checkout, file, before))
   if (held === null) return { base: before, covered }
-  if (held.before !== before && !(await isCommitted($, checkout, file, before))) return { base: held.before, covered, reason: held.reason }
+  if (held.before !== before && !(await isCommitted($, { checkout, settings }, file, before))) return { base: held.before, covered, reason: held.reason }
   // Something else brought the file back, a shell command or an editor, or somebody committed it as it is.
   await changeRefusals($, checkout, file, covered, null)
   return { base: before, covered: [] }
@@ -70,7 +70,7 @@ async function standing($, checkout, file, before) {
 /** Runs the write, and has it judged meanwhile where `needsModel(before, after)` says so. */
 export async function runAndJudge($, e, { checkout, settings }, { before, after }, needsModel, run) {
   const file = e.file_path.slice(checkout.length + 1)
-  const { base, covered, reason } = await standing($, checkout, file, before)
+  const { base, covered, reason } = await standing($, { checkout, settings }, file, before)
   const hasRun = async () => (await textOf($, e.file_path)) !== before
   if (after === (base ?? '') || !needsModel(base, after)) {
     const answer = await run()

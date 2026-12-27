@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { JUDGE_LIFE, REFUSED_TEXTS } from '../hooks/records.js'
+import { LIST_HEAD, isKept } from '../hooks/refused-texts.js'
 import { isComparing } from './compared.mjs'
 
 // Less than the hooks' own time in ../hooks/hooks.json.
@@ -73,8 +74,8 @@ export async function refusalsOf(checkouts, concerns) {
   return checkouts.flatMap(refusedIn).filter(concerns)
 }
 
-/** The files that have a refused text which HEAD doesn't have, as { file, reason }. `files` are [path, blob]. */
-function refusedTexts(checkout, files) {
+/** The files that have a refused text which nobody has decided to keep, as { file, reason }. `files` are [path, blob]. */
+function refusedTexts(checkout, files, config) {
   const git = (...args) => spawnSync('git', ['-C', checkout, ...args], { encoding: 'utf8', maxBuffer: 2 ** 30 }).stdout
   const folder = join(git('rev-parse', '--path-format=absolute', '--git-common-dir').replace(/\n$/, ''), REFUSED_TEXTS)
   const found = files.flatMap(([file, blob]) => {
@@ -82,23 +83,23 @@ function refusedTexts(checkout, files) {
     return text === null ? [] : [{ file, blob, reason: JSON.parse(text).reason }]
   })
   if (found.length === 0) return []
-  const committed = git('ls-tree', '-r', 'HEAD')
-  return found.filter(({ blob }) => !committed.includes(blob))
+  const head = git(...LIST_HEAD)
+  return found.filter(({ blob }) => !isKept(head, blob, config))
 }
 
 /**
  * The refused writes that a commit in the checkout holds and those without a verdict, as { refused, unjudged }. `files`
- * are what it changes, as [path, blob], and `read` gives the text of a blob. The disk isn't asked, and no record is
- * removed: pre-commit puts unstaged changes away meanwhile.
+ * are the checked ones it changes, as [path, blob], and `read` gives the text of a blob. The disk isn't asked, and no
+ * record is removed: pre-commit puts unstaged changes away meanwhile.
  */
-export async function verdictsOf(checkout, files, read) {
+export async function verdictsOf(checkout, files, read, config) {
   const blobs = new Map(files)
   const holds = (file, before) => blobs.has(file) && read(blobs.get(file)) !== before
   const isIn = ({ file, before, blob }) => holds(file, before) || files.some(([, staged]) => staged === blob)
   const unjudged = await settled([checkout], () => pendingIn(checkout).filter(isIn))
   const written = refusalsIn(checkout).filter(([file, entries]) => holds(file, entries[0].before))
   const refused = written.flatMap(([file, entries]) => entries.map((entry) => ({ ...entry, file })))
-  const others = refusedTexts(checkout, files).filter(({ file }) => !refused.some((one) => one.file === file))
+  const others = refusedTexts(checkout, files, config).filter(({ file }) => !refused.some((one) => one.file === file))
   return { refused: [...refused, ...others], unjudged }
 }
 

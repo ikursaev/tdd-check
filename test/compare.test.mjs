@@ -292,6 +292,14 @@ test('a refused text that was moved out of the checked folders may be committed'
   assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
 })
 
+test('a refused text that was committed outside the checked folders is still refused inside them', async () => {
+  await refuseEdit()
+  await bash('mkdir -p scripts && mv src/a.py scripts/a.py && git add -A')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  sh('mv scripts/a.py src/moved.py')
+  assert.match((await bash('git add -A && git commit -qm x')).stderr, HELD)
+})
+
 test('a refused text that somebody committed all the same is refused no more', async () => {
   await refuseEdit()
   sh('git add -A && git commit -qnm x')
