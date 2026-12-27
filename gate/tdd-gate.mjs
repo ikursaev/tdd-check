@@ -8,10 +8,10 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
+import { leavesJobs, shellText } from '../hooks/shell-text.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
 import { checkoutsOf, hasOwnGate, holderOf, isInside, readConfig, realPath } from './project.mjs'
-import { leavesJobs, shellText } from './shell-text.mjs'
 import { forbiddenCommands } from './tdd-rules.mjs'
 
 const NOT_LOADED =
@@ -84,7 +84,7 @@ function isCovered(command, config) {
   const holder = holderOf(realPath(payload.cwd ?? project), checkouts)
   const isSeen = (checkout) => isCompared(checkout, payload.tool_use_id)
   if (!config.judgeInBackground || !(holder === undefined ? checkouts.some(isSeen) : isSeen(holder))) return false
-  return !leavesJobs(shellText(command))
+  return !payload.tool_input.run_in_background && !leavesJobs(shellText(command))
 }
 
 function brokenRule(command) {

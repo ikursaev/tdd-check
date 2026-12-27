@@ -104,7 +104,7 @@ async function onCommand($, e, next) {
   // Whatever goes wrong here, the gate decides.
   const settings = await settingsOf($).catch(() => null)
   if (settings !== null && commits(e.command)) await judgeLeft($, settings).catch(() => {})
-  if (settings === null || !settings.judgeInBackground || e.run_in_background) return next(e)
+  if (settings === null || !settings.judgeInBackground) return next(e)
   return runCompared($, e, settings, needsModel(settings), async () => next(e))
 }
 

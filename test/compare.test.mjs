@@ -93,8 +93,8 @@ async function quiet() {
 }
 
 /** The gate's answer for a call, as Claude Code asks for it after the mod. */
-function gate(command, tool_use_id) {
-  const payload = { tool_name: 'Bash', tool_input: { command }, tool_use_id, cwd: world.cwd, session_id: world.session }
+function gate(tool_input, tool_use_id) {
+  const payload = { tool_name: 'Bash', tool_input, tool_use_id, cwd: world.cwd, session_id: world.session }
   const { status, stdout, stderr } = runHook('PreToolUse', main, payload, { tool: 'Bash', env })
   assert.equal(status, 0, stderr)
   return stdout === '' ? null : JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason
@@ -106,7 +106,7 @@ async function bash(command, { during = async () => {}, result, ...more } = {}) 
   const tool_use_id = `t${(count += 1)}`
   const outcome = { refused: null }
   const next = async () => {
-    outcome.refused = gate(command, tool_use_id)
+    outcome.refused = gate({ command, ...more }, tool_use_id)
     if (outcome.refused !== null) return { deny: outcome.refused }
     const run = new Promise((resolve) => execFile('bash', ['-c', command], { cwd: world.cwd, env }, (error, stdout, stderr) => resolve({ status: error?.code ?? 0, stderr })))
     await during()
@@ -470,6 +470,34 @@ test('when the changes cannot be told, their commit waits until a git commit of 
   assert.equal((await bash('git commit -qam x')).status, 0)
   await quiet()
   assert.deepEqual([world.judged, running()], [['src/a.py'], []])
+})
+
+test('each commit has judged what a command in the background wrote until then', async () => {
+  put('build/x/w.py', "import os\nopen(os.path.join('sr' + 'c', 'a.py'), 'a').write('x = 1\\n')\n")
+  await bash('python3 build/x/w.py', { run_in_background: true, result: { backgroundTaskId: 'b1' } })
+  for (const text of ['x = 1\n', 'x = 2\n']) {
+    put('src/b.py', text)
+    assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
+  }
+  assert.deepEqual(world.judged.sort(), ['src/a.py', 'src/b.py', 'src/b.py'])
+  world.late = 16 * 60_000
+  await bash('git commit -qm x --allow-empty')
+  assert.deepEqual(running(), [])
+})
+
+test('a commit has judged what a job wrote after its command had ended', async () => {
+  put('build/x/job.sh', 'until [ -e build/x/go ]; do sleep 0.02; done; for f in a; do echo "x = 1" >> "sr"c/$f.py; done; touch build/x/end\n')
+  await bash('sh build/x/job.sh > /dev/null 2>&1 &')
+  put('build/x/go', '')
+  while (!existsSync(join(main, 'build/x/end'))) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+test('the user can commit their own changes while a job of Claude goes on', async () => {
+  await bash('sleep 0.1 > /dev/null 2>&1 &')
+  put('src/b.py', 'mine = 1\n')
+  assert.equal(sh('git commit -qam x', main, { CLAUDE_CODE_SESSION_ID: '' }).stderr, '')
 })
 
 test('a commit has judged what a command wrote whose session ended, or that went on in the background', async () => {

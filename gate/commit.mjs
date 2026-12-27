@@ -1,9 +1,9 @@
 // The rules for a command that holds a `git commit`. Git runs commit-check.mjs, which checks the commit itself: here
 // that hook must only be there and not be skipped.
 import { commits } from '../hooks/config.js'
+import { shellText } from '../hooks/shell-text.js'
 import { register } from './git-hook.mjs'
 import { isInGit, realPath } from './project.mjs'
-import { shellText } from './shell-text.mjs'
 
 // Also `git -C <folder> commit`. Reading the settings of hooks is no way around them, changing them is.
 const SKIPS_HOOKS =

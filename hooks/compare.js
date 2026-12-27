@@ -8,7 +8,7 @@
 //   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command. The gate leaves out its
 //                      text rules for a call that has one, and the git hook knows by it what nobody has judged yet.
 //                      Removed once the changes are found; one that stays holds back commits of what changed since.
-//                      `reason` says why it stays when that is for good.
+//                      `reason` says why it stays when that is for good, `goesOn` that the command does after its answer.
 //   running/<id>.index git's own index before the command
 //   running/<id>.done  when the command ended
 //   written/<file>     "<time> <blob>": when the mod last knew of a write to the file, so that it isn't taken for
@@ -17,6 +17,7 @@ import { runAndJudge } from './background.js'
 import { checkoutsOf } from './checkout.js'
 import { isChecked } from './config.js'
 import { testCommand, withContext } from './new-tests.js'
+import { leavesJobs, shellText } from './shell-text.js'
 
 const MOST_JUDGED = 10
 const MOST_READ = 100
@@ -235,6 +236,13 @@ async function forget($, checkout, id) {
   }
 }
 
+/** Leaves the record of a command that goes on after its answer, so that each commit has judged what is new. */
+async function goOn($, checkout, id, { reason, ...record }) {
+  const path = `${checkout}/.tdd/running/${id}`
+  await $.fs.write(`${path}.json`, JSON.stringify({ ...record, goesOn: true }))
+  if (await $.fs.exists(`${path}.done`)) await $.fs.remove(`${path}.done`)
+}
+
 /**
  * Finds what the command changed in a checkout, has it judged and runs its new tests. Where that fails, the record
  * stays. Returns what to tell the agent.
@@ -244,7 +252,7 @@ async function settle($, call, settings, needsModel, checkout, record) {
   try {
     const { reason, writes } = await judgeChanges($, call, settings, needsModel, checkout, record)
     if (reason === undefined) {
-      await forget($, checkout, call.id)
+      await (record.goesOn ? goOn($, checkout, call.id, record) : forget($, checkout, call.id))
       return await testCommand($, call, { checkout, settings }, writes)
     }
     await $.fs.write(path, JSON.stringify({ ...record, reason }))
@@ -280,11 +288,14 @@ async function finish($, call, settings, needsModel, states, answer) {
     await forgetAll($, places, call.id)
     return []
   }
-  // It goes on in the background: the next commit has judged what it wrote until then.
-  if (answer?.result?.backgroundTaskId) return []
+  if (answer?.result?.backgroundTaskId) {
+    await Promise.all([...states].map(([checkout, record]) => goOn($, checkout, call.id, record)))
+    return []
+  }
   const ended = String(await $.clock.now())
   await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${call.id}.done`, ended).catch(() => {})))
-  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, needsModel, checkout, record)))
+  const goesOn = leavesJobs(shellText(call.command))
+  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, needsModel, checkout, { ...record, goesOn })))
   return told.flat()
 }
 
@@ -325,9 +336,11 @@ export async function compareLeft($, settings, needsModel) {
       const id = name.slice(0, -5)
       const record = JSON.parse(await $.fs.read(`${folder}/${name}`))
       const ended = names.includes(`${id}.done`) ? Number(await $.fs.read(`${folder}/${id}.done`)) : null
-      const isOver = ended === null ? now - record.at > COMMAND_LIFE : now - ended > COMPARE_LIFE
+      const isPast = now - record.at > COMMAND_LIFE
+      const isOver = ended === null ? isPast : now - ended > COMPARE_LIFE
       if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
-      for (const text of await settle($, { id, at: record.at }, settings, needsModel, checkout, record)) {
+      const left = { ...record, goesOn: record.goesOn && !isPast }
+      for (const text of await settle($, { id, at: record.at }, settings, needsModel, checkout, left)) {
         await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }).catch(() => {})
       }
     }
