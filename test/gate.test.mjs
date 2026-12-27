@@ -331,6 +331,8 @@ test('the user is asked before a command that writes tdd.config.json, unless the
     `cd ${folder()} && echo {} >> "${project}/tdd.config.json"`,
     'jq .x build/a.json | tee ./tdd.config.json',
     "sed -i '' s/a/b/ tdd.config.json",
+    "sed -E -i '' 's/a/b/' tdd.config.json",
+    'echo {} > "/my projects/../$PWD/tdd.config.json"',
     'rm -f tdd.config.json',
     'cp build/a.json tdd.config.json',
     'git checkout main -- tdd.config.json',
