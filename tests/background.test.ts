@@ -130,6 +130,17 @@ test('a write without a verdict stays pending, and a commit has it judged again'
   expect(entries(seen)).toEqual([])
 })
 
+test('a write is judged again by the settings of that time', async ($, on) => {
+  const seen = session(on, (attempt) => (attempt < 3 ? API_ERROR : PASS), { model: 'opuss' })
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  await until(() => seen.told.length === 1)
+  seen.files['/repo/tdd.config.json'] = '{"model": "sonnet", "effort": "low"}'
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m z' })
+  await judged(seen)
+  expect(seen.models).toEqual(['opuss', 'opuss', 'sonnet'])
+  expect(seen.efforts).toEqual(['none', 'none', 'low'])
+})
+
 test('a commit has the writes of an ended session judged, in every worktree, but not those that wait', async ($, on) => {
   const seen = session(on, () => refuse('no'))
   const record = { file: 'src/a.py', before: 'x', covered: [], model: 'opus', prompt: [{ text: 'P' }], agent: 'a1', session: 's0' }

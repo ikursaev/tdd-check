@@ -1,7 +1,7 @@
 // Judges writes while the agent goes on (judgeInBackground). A write leaves a pending record and runs at once; its
 // verdict removes the record, or turns it into a refusal. The gate holds a commit and the end of a turn while records
 // are pending, and a commit while a refusal stands (gate/verdicts.mjs).
-import { checkoutsOf } from './checkout.js'
+import { checkoutsOf, judgedInBackground } from './checkout.js'
 import { amendOutput, askModel, promptFor } from './judge.js'
 import { needsModel } from './needs-model.js'
 import { JUDGE_LIFE, changeRefusals, heldBy, pendingPath, refusalsOf, save } from './records.js'
@@ -45,9 +45,9 @@ async function settle($, checkout, record, verdict) {
 }
 
 /** Judges a pending record. `ran` resolves to whether the write changed the file. */
-function judge($, checkout, record, ran) {
-  const { id, file, agent } = record
-  const verdict = askModel($, { id, file, agent, checkout }, record)
+function judge($, { checkout, settings }, record, ran) {
+  const { id, file, agent, prompt } = record
+  const verdict = askModel($, { id, file, agent, checkout }, { ...settings, prompt })
   const work = async () => ((await ran) ? settle($, checkout, record, await verdict) : discard($, pendingPath(checkout, id)))
   // A record that stays behind blocks commits until somebody judges it.
   $.session.waitUntil(work().catch(() => {}), { label: 'TDD verdict' })
@@ -86,11 +86,10 @@ export async function runAndJudge($, e, { checkout, settings }, { before, after 
   }
   const [agent, session, at] = [e.agentId ?? null, await $.session.id(), await $.clock.now()]
   const [prompt, blob] = [await promptFor($, e, settings, base, after), await blobOf($, checkout, file, after)]
-  const { model, effort } = settings
-  const record = { id: e.tool_use_id, at, file, before: base, blob, covered, model, effort, prompt, agent, session }
+  const record = { id: e.tool_use_id, at, file, before: base, blob, covered, prompt, agent, session }
   await save($, pendingPath(checkout, record.id), record)
   let ended
-  judge($, checkout, record, new Promise((resolve) => (ended = resolve)))
+  judge($, { checkout, settings }, record, new Promise((resolve) => (ended = resolve)))
   try {
     return await run()
   } finally {
@@ -103,7 +102,7 @@ const isJson = ({ name }) => name.endsWith('.json')
 /** Has the writes judged that nobody is judging any more: the model failed, or their session ended. */
 export async function adoptOrphans($) {
   const now = await $.clock.now()
-  for (const checkout of await checkoutsOf($)) {
+  for (const { checkout, settings } of await judgedInBackground($, await checkoutsOf($))) {
     const folder = `${checkout}/.tdd/pending`
     const names = (await $.fs.exists(folder)) ? (await $.fs.list(folder)).filter(isJson) : []
     for (const { name } of names) {
@@ -115,7 +114,7 @@ export async function adoptOrphans($) {
       }
       const adopted = { ...record, at: now }
       await save($, `${folder}/${name}`, adopted)
-      judge($, checkout, adopted, true)
+      judge($, { checkout, settings }, adopted, true)
     }
   }
 }
