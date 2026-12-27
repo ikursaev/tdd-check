@@ -60,7 +60,7 @@ if [ -n "$record" ] && [ -n "$(find "$own/born" -mtime +0 2>/dev/null)" ]; then
   [ -e "$1" ] || rm -rf "$own"
 fi
 [ -d "$own/objects" ] || { mkdir -p "$own/objects"; : > "$own/born"; }
-if ! cp -p "$own/index" "$index" 2>/dev/null && cp "$dir/index" "$index" 2>/dev/null; then
+if ! cp -p "$own/index" "$index" 2>/dev/null && cp -p "$dir/index" "$index" 2>/dev/null; then
   set --
   for folder in $folders; do set -- "$@" ":(exclude)$folder"; done
   git ls-files -z -- . "$@" | git update-index -z --force-remove --stdin || rm -f "$index"

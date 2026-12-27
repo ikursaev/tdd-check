@@ -393,6 +393,18 @@ test('a refused text that comes back out of one that passed is refused no more',
   assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
 })
 
+test('a text of the same length, written as fast as git\'s index, is seen before a command', async (t) => {
+  t.after(() => sh('git config --unset core.trustctime'))
+  const [path, index, at] = [join(main, 'src/b.py'), join(main, '.git/index'), new Date(1_000_000_000_000)]
+  sh('git config core.trustctime false')
+  utimesSync(path, at, at)
+  sh('git update-index --refresh')
+  utimesSync(index, at, at)
+  put('src/b.py', 'def b():\n    return 3\n')
+  utimesSync(path, at, at)
+  assert.equal((await bash('git commit -qam x')).stderr, '')
+})
+
 test('a command that writes and commits is refused at the commit', async () => {
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
   await quiet()
