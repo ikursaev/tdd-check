@@ -163,7 +163,7 @@ test('a new test is run after the write, and its result goes to the agent and th
   const result = await $.tool.call(write(TEST, ONE))
   const [[shell, option, script, ...rest]] = seen.commands
   expect([shell, option, ...rest]).toEqual(['bash', '-c', 'tdd-check', TEST, '-k', 'test_one'])
-  expect(script).toContain('git config tdd-check.recorder')
+  expect(seen.recorders[0]?.endsWith('/record')).toBe(true)
   expect(script.endsWith('\nuv run pytest "$@"')).toBe(true)
   expect(seen.commands.length).toBe(1)
   expect(result.context).toEqual(['TDD check ran test_one (exit 1):\n1 failed'])

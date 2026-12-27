@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // SessionStart hook: sets up what the check of commits needs, outside the project's files: the commit check
 // (git-hook.mjs), and the recorders of test runs (../record). Pytest finds its recorder through PYTHONPATH and node its
-// own through NODE_OPTIONS, in the commands of this session and its subagents. The mod's own test runs find them through
-// the git setting `tdd-check.recorder`.
+// own through NODE_OPTIONS, in the commands of this session and its subagents.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

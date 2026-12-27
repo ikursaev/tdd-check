@@ -184,6 +184,7 @@ test('the hooks and files of the project stay as they are', () => {
   env = startSession(project, outside).env
   startSession(project, outside)
   assert.equal(git(project, 'config', '--get-all', 'hook.tdd-check.command').stdout.split('\n').length, 2)
+  assert.equal(git(project, 'config', '--name-only', '--get-regexp', 'tdd-check').stdout, 'hook.tdd-check.command\nhook.tdd-check.event\n')
   assert.equal(git(project, 'status', '--porcelain').stdout, '?? src/\n?? tdd.config.json\n')
   assert.equal(commit(project), null)
   assert.equal(existsSync(join(project, '.git/own-hook-ran')), true)

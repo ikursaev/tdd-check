@@ -39,8 +39,9 @@ function addedTests(path, before, after) {
   return languageOf(path) === javascript && now.length - old.length > names.length ? [...names, null] : names
 }
 
-// The start of the session leaves the recorders' folder there, for the commit check (gate/session-start.mjs).
-const RECORDED = `if folder=$(git config tdd-check.recorder); then
+// Records the run for the commit check, as in the commands of the session (gate/session-start.mjs).
+const RECORDED = `folder=$TDD_CHECK_RECORDER
+if [ -d "$folder" ]; then
   export PYTHONPATH="\${PYTHONPATH:+$PYTHONPATH:}$folder"
   [ ! -e "$folder/tdd_record.cjs" ] || export NODE_OPTIONS="\${NODE_OPTIONS:+$NODE_OPTIONS }--require=\\"$folder/tdd_record.cjs\\""
 fi`
@@ -104,7 +105,7 @@ async function report($, test, newTests) {
     const run = await runOf($, file, names, checkout, newTests)
     if (run === null) return null
     const argv = ['bash', '-c', `${RECORDED}\n${run.script} "$@"`, 'tdd-check', ...run.args]
-    const { exitCode, stdout, stderr } = await $.process.run(argv, { cwd: run.folder, timeoutMs: seconds * 1000 })
+    const { exitCode, stdout, stderr } = await $.process.run(argv, { cwd: run.folder, env: { TDD_CHECK_RECORDER: `${$.plugin.root}/record` }, timeoutMs: seconds * 1000 })
     const hasFailed = exitCode !== 0 && !NOT_STARTED.includes(exitCode)
     if (hasFailed && reruns < MOST_RERUNS) failing.push(test)
     const last = hasFailed && reruns === MOST_RERUNS ? '\nRun it yourself from now on.' : ''

@@ -35,7 +35,6 @@ export function register(project) {
   const command = git(project, 'config', '--local', 'hook.tdd-check.command').stdout.trim()
   if (command !== commandOf(PLUGIN) && !isNewerThere(command)) {
     git(project, 'config', '--local', 'hook.tdd-check.command', commandOf(PLUGIN))
-    git(project, 'config', '--local', 'tdd-check.recorder', RECORDER)
   }
   if (git(project, 'config', '--local', 'hook.tdd-check.event').stdout.trim() !== 'pre-commit') {
     git(project, 'config', '--local', 'hook.tdd-check.event', 'pre-commit')

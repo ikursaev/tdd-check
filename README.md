@@ -38,7 +38,7 @@ To update:
     /plugin marketplace update tdd-check
     /plugin update tdd-check@tdd-check
 
-To remove it, uninstall the plugin. The commit check then does nothing any more; `git config --remove-section hook.tdd-check` and the same for `tdd-check` take out its entries too, and `.git/tdd-check/` can be deleted.
+To remove it, uninstall the plugin. The commit check then does nothing any more; `git config --remove-section hook.tdd-check` takes out its entries too (up to 5.1 also `tdd-check`), and `.git/tdd-check/` can be deleted.
 
 **From 4.x**, which kept a copy in the project: remove `.claude/skills/tdd-check`, its four hooks in `.claude/settings.json`, its entry in `.pre-commit-config.yaml` or `.git/hooks/pre-commit`, and `tdd_record` in `conftest.py`, all in one commit. While a project starts the gate of its copy, the plugin's stands aside.
 

@@ -11,6 +11,7 @@ type Session = {
   told: { agentId?: string; text: string }[]
   commands: string[][]
   folders: (string | undefined)[]
+  recorders: (string | undefined)[]
   messages: unknown[]
   ran: number
   now: number
@@ -69,6 +70,7 @@ function stubSession(on: On, seen: Session, reply: (attempt: number) => ModelRep
     if (argv[0] === 'git') return { value: { exitCode: 0, stdout: 'worktree /repo\nHEAD x\n\nworktree /wt/a\n', stderr: '' } }
     seen.commands.push(argv)
     seen.folders.push(e.init?.cwd)
+    seen.recorders.push(e.init?.env?.TDD_CHECK_RECORDER)
     return { value: seen.test() }
   })
 }
@@ -104,6 +106,7 @@ export function session(on: On, reply: (attempt: number) => ModelReply | Promise
     told: [],
     commands: [],
     folders: [],
+    recorders: [],
     messages: [],
     ran: 0,
     now: 1_000_000,

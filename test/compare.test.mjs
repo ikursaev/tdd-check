@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { register } from '../hooks/register.js'
-import { runHook, startSession } from './plugin.mjs'
+import { PLUGIN, runHook, startSession } from './plugin.mjs'
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-compare-')))
 const main = join(scratch, 'main')
@@ -51,6 +51,7 @@ beforeEach(() => {
 const handlers = []
 register((event, filter, handler) => handlers.push([filter.tool, handler]))
 const $ = {
+  plugin: { root: PLUGIN },
   fs: {
     exists: async (path) => existsSync(path),
     read: async (path) => readFileSync(path, 'utf8'),
@@ -64,7 +65,7 @@ const $ = {
       await world.beforeRun(argv)
       return new Promise((resolve) => {
         const done = (error, stdout, stderr) => resolve({ exitCode: error ? (error.code ?? 1) : 0, stdout, stderr })
-        execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env, maxBuffer: 2 ** 28 }, done).stdin.end(options.stdin ?? '')
+        execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env: { ...env, ...options.env }, maxBuffer: 2 ** 28 }, done).stdin.end(options.stdin ?? '')
       })
     },
   },
