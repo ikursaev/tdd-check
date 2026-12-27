@@ -1,5 +1,5 @@
-// What the check knows of JavaScript and TypeScript, for mechanical.js, new-tests.js and the check of commits
-// (../gate/commit-check.mjs), so this file uses nothing of Node.
+// What the check knows of JavaScript and TypeScript. The check of commits (../gate/commit-check.mjs) reads it too, so this
+// file uses nothing of Node.
 
 export const FILE = /\.[cm]?[jt]sx?$/
 // Also in ../record/tdd_record.cjs.

@@ -29,7 +29,7 @@ function topOf(folder) {
   return dirname(folder) === folder ? undefined : topOf(dirname(folder))
 }
 
-export const isInGit = (folder) => topOf(folder) !== undefined
+export const isInGit = (folder) => topOf(realPath(folder)) !== undefined
 
 /** The checkouts of the project in `folder`, the main one first. */
 export function checkoutsOf(folder) {

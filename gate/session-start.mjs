@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { quoted, RECORDER, register } from './git-hook.mjs'
-import { hasOwnGate, isInGit, realPath } from './project.mjs'
+import { hasOwnGate, isInGit } from './project.mjs'
 
 // These let the runners record, and the commit check know that this session's runs are recorded.
 const FOR_PYTEST = [
@@ -29,7 +29,7 @@ function hasPackage(project) {
 }
 
 function setUp(project) {
-  if (hasOwnGate(project) || !isInGit(realPath(project))) return
+  if (hasOwnGate(project) || !isInGit(project)) return
   const problem = register(project)
   if (problem !== null) {
     const systemMessage = `tdd-check: ${problem} Until then Claude's commits are refused.`

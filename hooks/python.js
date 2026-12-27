@@ -1,4 +1,5 @@
-// What the check knows of Python, for mechanical.js and new-tests.js.
+// What the check knows of Python. The check of commits (../gate/commit-check.mjs) reads it too, so this file uses nothing
+// of Node.
 
 // Comments a tool reads change what a check does, so they count as code.
 const DIRECTIVE = /^#(?:!|\s*(?:type:|noqa|pragma|mypy:|ruff:|fmt:|isort:|pylint|pyright|nosec|-\*-|coding[:=]))/i

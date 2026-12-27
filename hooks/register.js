@@ -1,6 +1,6 @@
 // The TDD check of Claude's writes to the checked folders, inside Claude Code (README.md).
 //
-// Every such write gets a marker named after the call before it runs. The project's gate, a command hook that runs
+// Every such write gets a marker named after the call before it runs. The gate, a command hook that runs
 // after this, refuses a write without a marker, so a mod that didn't load or failed never lets one pass. The model
 // judges a write before it runs, or in the background while the agent goes on (background.js).
 import { adoptOrphans, runAndJudge } from './background.js'

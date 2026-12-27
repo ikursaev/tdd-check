@@ -3,7 +3,7 @@
 import { commits } from '../hooks/config.js'
 import { shellText } from '../hooks/shell-text.js'
 import { register } from './git-hook.mjs'
-import { isInGit, realPath } from './project.mjs'
+import { isInGit } from './project.mjs'
 
 // Also `git -C <folder> commit`. Reading the settings of hooks is no way around them, changing them is.
 const SKIPS_HOOKS =
@@ -15,7 +15,7 @@ export function commitRefusal(command, project) {
   if (SKIPS_HOOKS.test(text)) {
     return 'Commit without --no-verify, -n or a change to the settings of git hooks: one of them checks the commit.'
   }
-  if (!commits(text) || !isInGit(realPath(project))) return null
+  if (!commits(text) || !isInGit(project)) return null
   const problem = register(project)
   return problem === null ? null : `${problem} Stop and ask the user to update git.`
 }

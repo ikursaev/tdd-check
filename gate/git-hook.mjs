@@ -7,8 +7,8 @@ import { dirname, join } from 'node:path'
 const PLUGIN = dirname(import.meta.dirname)
 export const RECORDER = join(PLUGIN, 'record')
 export const quoted = (path) => `'${path.replaceAll("'", `'\\''`)}'`
-const checkOf = (plugin) => join(plugin, 'gate/commit-check.mjs')
-const commandOf = (plugin) => `[ ! -e ${quoted(checkOf(plugin))} ] || node ${quoted(checkOf(plugin))}`
+const CHECK = quoted(join(PLUGIN, 'gate/commit-check.mjs'))
+const COMMAND = `[ ! -e ${CHECK} ] || node ${CHECK}`
 
 const git = (project, ...args) => spawnSync('git', ['-C', project, ...args], { encoding: 'utf8' })
 
@@ -33,8 +33,8 @@ function isNewerThere(command) {
 /** Registers the check. Returns null once git runs it, otherwise what is wrong. */
 export function register(project) {
   const command = git(project, 'config', '--local', 'hook.tdd-check.command').stdout.trim()
-  if (command !== commandOf(PLUGIN) && !isNewerThere(command)) {
-    git(project, 'config', '--local', 'hook.tdd-check.command', commandOf(PLUGIN))
+  if (command !== COMMAND && !isNewerThere(command)) {
+    git(project, 'config', '--local', 'hook.tdd-check.command', COMMAND)
   }
   if (git(project, 'config', '--local', 'hook.tdd-check.event').stdout.trim() !== 'pre-commit') {
     git(project, 'config', '--local', 'hook.tdd-check.event', 'pre-commit')
