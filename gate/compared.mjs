@@ -9,7 +9,7 @@ import { textOf } from './project.mjs'
 // The mod takes far less to compare. After this its session has ended.
 const COMPARE_LIFE = 30_000
 
-/** The commands that run or whose changes aren't judged yet, as { id, at, session, tree, reason, ended }. */
+/** The commands that run or whose changes aren't judged yet, as { id, at, session, tree, reason, failed, ended }. */
 function commandsIn(checkout) {
   const folder = join(checkout, '.tdd/running')
   if (!existsSync(folder)) return []
@@ -27,7 +27,7 @@ export const isCompared = (checkout, id) => /^[\w-]+$/.test(id ?? '') && existsS
 
 /** Whether the mod is finding out right now what a command wrote. */
 export const isComparing = (checkout) =>
-  commandsIn(checkout).some(({ ended, reason }) => ended !== null && reason === undefined && Date.now() - ended < COMPARE_LIFE)
+  commandsIn(checkout).some(({ ended, reason, failed }) => ended !== null && reason === undefined && !failed && Date.now() - ended < COMPARE_LIFE)
 
 /** The texts in the checked folders before the command, as "<blob>\t<path>": on the disk, and staged. */
 function textsBefore(checkout, { id, tree }) {

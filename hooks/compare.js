@@ -8,7 +8,8 @@
 //   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command. The gate leaves out its
 //                      text rules for a call that has one, and the git hook knows by it what nobody has judged yet.
 //                      Removed once the changes are found; one that stays holds back commits of what changed since.
-//                      `reason` says why it stays when that is for good, `goesOn` that the command does after its answer.
+//                      `reason` says why it stays when that is for good, `goesOn` that the command does after its answer,
+//                      `failed` that the comparison did, until the next one.
 //   running/<id>.index git's own index before the command
 //   running/<id>.done  when the command ended
 //   written/<file>     "<time> <blob>": when the mod last knew of a write to the file, so that it isn't taken for
@@ -16,7 +17,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf, judgedInBackground } from './checkout.js'
 import { isChecked } from './config.js'
-import { discard, tell, textOf } from './files.js'
+import { discard, save, tell, textOf } from './files.js'
 import { needsModel } from './needs-model.js'
 import { testCommand, withContext } from './new-tests.js'
 import { leavesJobs, shellText } from './shell-text.js'
@@ -225,7 +226,7 @@ async function forget($, checkout, id) {
 }
 
 /** Leaves the record of a command that goes on after its answer, so that each commit has judged what is new. */
-async function goOn($, checkout, id, { reason, ...record }) {
+async function goOn($, checkout, id, { reason, failed, ...record }) {
   const path = `${checkout}/.tdd/running/${id}`
   await $.fs.write(`${path}.json`, JSON.stringify({ ...record, goesOn: true }))
   await discard($, `${path}.done`)
@@ -246,6 +247,7 @@ async function settle($, call, settings, checkout, record) {
     await $.fs.write(path, JSON.stringify({ ...record, reason }))
     return record.reason === reason ? [] : [`TDD check: your shell command is refused: ${reason}. No commit with these files passes until then.`]
   } catch (error) {
+    await save($, path, { ...record, failed: true }).catch(() => {})
     return [`TDD check: what your shell command wrote could not be told (${error?.message ?? error}). A \`git commit\` tries again.`]
   }
 }

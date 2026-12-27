@@ -542,7 +542,10 @@ test('when the changes cannot be told, their commit waits until a git commit of 
   await bash('echo "x = 1" >> src/a.py')
   await quiet()
   assert.match(world.told.join(), /could not be told/)
+  const start = Date.now()
   assert.match(sh('git commit -qam x').stderr, /nothing has judged them[^]*- src\/a\.py/)
+  // It doesn't wait for a comparison that is over.
+  assert.equal(Date.now() - start < 15_000, true)
   assert.equal((await bash('git commit -qam x')).status, 0)
   await quiet()
   assert.deepEqual([world.judged, running()], [['src/a.py'], []])
