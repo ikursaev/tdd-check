@@ -36,11 +36,11 @@ function dropOldMarkers(folder) {
 
 function writeRefusal(path) {
   const file = realPath(path)
-  // The way to correct a wrong config.
-  if (file === realPath(join(project, CONFIG))) return null
-  const checkout = holderOf(file, checkoutsOf(project))
-  if (checkout === undefined) return null
-  if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), readConfig(project))) return null
+  const checkouts = checkoutsOf(project)
+  const checkout = holderOf(file, checkouts)
+  // Its settings can always be written: the way to correct wrong ones.
+  if (checkout === undefined || file === join(checkout, CONFIG)) return null
+  if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), readConfig(checkout, checkouts))) return null
   const id = payload.tool_use_id
   if (!/^[A-Za-z0-9_-]+$/.test(id ?? '')) return NOT_LOADED
   const marker = join(checkout, '.tdd/passed', id)
@@ -79,18 +79,18 @@ function reasonOf(check) {
  * Whether the mod tells what this call writes (../hooks/compare.js), so that its text doesn't matter. Not so for what
  * goes on after the call.
  */
-function isCovered(command, config) {
-  const checkouts = checkoutsOf(project)
-  const holder = holderOf(realPath(payload.cwd ?? project), checkouts)
+function isCovered(command, config, holder, checkouts) {
   const isSeen = (checkout) => isCompared(checkout, payload.tool_use_id)
   if (!config.judgeInBackground || !(holder === undefined ? checkouts.some(isSeen) : isSeen(holder))) return false
   return !payload.tool_input.run_in_background && !leavesJobs(shellText(command))
 }
 
 function brokenRule(command) {
-  const config = readConfig(project)
+  const checkouts = checkoutsOf(project)
+  const holder = holderOf(realPath(payload.cwd ?? project), checkouts)
+  const config = readConfig(holder ?? project, checkouts)
   const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
-  if (broken !== undefined && !isCovered(command, config)) return broken.reason
+  if (broken !== undefined && !isCovered(command, config, holder, checkouts)) return broken.reason
   return commitRefusal(command, project)
 }
 

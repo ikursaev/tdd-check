@@ -27,10 +27,14 @@ export function checkoutsOf(folder) {
 export const holderOf = (path, checkouts) =>
   checkouts.filter((folder) => isInside(path, folder)).sort((a, b) => b.length - a.length)[0]
 
-/** The settings of the project in `folder`. Throws a ConfigError when they can't be used. */
-export function readConfig(folder) {
-  const path = join(folder, CONFIG)
-  return parseConfig(existsSync(path) ? readFileSync(path, 'utf8') : null)
+/**
+ * The settings of the checkout that `folder` is in: the file at its top, or else that of the main checkout. Throws a
+ * ConfigError when they can't be used.
+ */
+export function readConfig(folder, checkouts = checkoutsOf(folder)) {
+  const tops = [holderOf(realPath(folder), checkouts) ?? folder, checkouts[0]]
+  const path = tops.map((top) => join(top, CONFIG)).find((file) => existsSync(file))
+  return parseConfig(path === undefined ? null : readFileSync(path, 'utf8'))
 }
 
 /**

@@ -329,6 +329,14 @@ test('without judgeInBackground the text rules hold', async () => {
   configure()
 })
 
+test('what a command writes to a worktree is judged by the settings of that worktree', async () => {
+  put('tdd.config.json', '{"folders": ["webapp"]}', w)
+  await bash('echo "x = 1" >> build/wt/w/src/a.py; echo "y" >> build/wt/w/webapp/src/x.ts; echo "x = 1" >> src/a.py')
+  await quiet()
+  assert.deepEqual(world.judged.sort(), ['build/wt/w/webapp/src/x.ts', 'src/a.py'])
+  assert.deepEqual([running(), running(w)], [[], []])
+})
+
 test('a command that writes and commits is refused at the commit', async () => {
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
   await quiet()

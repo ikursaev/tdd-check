@@ -156,6 +156,28 @@ test('tdd.config.json sets the checked folders', () => {
   }
 })
 
+test('a session in a subfolder or a worktree has the settings of the checkout, or else of the main one', () => {
+  const project = repository()
+  configure(project, { folders: ['lib'] })
+  const [docs, own, bare] = ['docs', 'build/wt/own', 'build/wt/bare'].map((name) => join(project, name))
+  mkdirSync(docs)
+  for (const worktree of [own, bare]) git(project, 'worktree', 'add', '-q', worktree)
+  configure(own, { folders: ['app'] })
+  for (const [start, checkout, checked, other] of [[docs, project, 'lib', 'src'], [own, own, 'app', 'lib'], [bare, bare, 'lib', 'src'], [project, own, 'app', 'lib']]) {
+    assert.match(write(start, join(checkout, checked, 'a.py')), /did not run/, start)
+    assert.equal(write(start, join(checkout, other, 'a.py')), null, start)
+    const more = { cwd: checkout }
+    assert.match(run(start, `echo x > ${checked}/a.py`, more), /Edit\/Write/, start)
+    assert.equal(run(start, `echo x > ${other}/a.py`, more), null, start)
+  }
+})
+
+test('a command that starts outside the project is held to the settings of the project', () => {
+  const project = repository()
+  configure(project, { folders: ['lib'] })
+  assert.match(run(project, `echo x > ${project}/lib/a.py`, { cwd: folder() }), /Edit\/Write/)
+})
+
 test('a skipped file needs no marker, unless it is excluded', () => {
   const project = repository()
   assert.equal(write(project, join(project, 'src/a.md')), null)
@@ -363,6 +385,20 @@ test('a refused write is over once it is undone, committed by somebody or no lon
   git(project, 'add', 'src/a.py')
   git(project, 'commit', '-q', '-m', 'x')
   assert.deepEqual(stop(project), [0, ''])
+})
+
+test('the end of a turn goes by the settings of the checkout that holds the refused write', () => {
+  const project = withRecord('refused')
+  configure(project, { judgeInBackground: false })
+  const worktree = join(project, 'build/wt/a')
+  git(project, 'worktree', 'add', '-q', worktree)
+  configure(worktree, {})
+  put(join(worktree, 'src/b.py'), 'B = 2\n')
+  put(join(worktree, '.tdd/refused/src/b.py.json'), { entries: [{ id: 'w2', before: null, reason: 'no test', agent: null, session: 's1' }] })
+  const [status, stderr] = stop(project)
+  assert.equal(status, 2)
+  assert.match(stderr, /\n- src\/b\.py: no test\n$/)
+  assert.doesNotMatch(stderr, /src\/a\.py/)
 })
 
 test('the end of a turn waits for a verdict', () => {

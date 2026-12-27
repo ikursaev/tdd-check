@@ -9,10 +9,15 @@ payload=$(cat) # not $(</dev/stdin), which can't open a socket
 settings=$CLAUDE_PROJECT_DIR/.claude/settings.json
 [[ ! -e $settings || $(<"$settings") != *skills/tdd-check/gate/* ]] || exit 0
 
-# The names in the project's `folders`, joined by |. Fails when only Node can read them.
+# The names in the `folders` of the checkout that the folder $1 is in (readConfig in project.mjs), joined by |. Fails
+# when only Node can read them.
 folder_names() {
-  local config=$CLAUDE_PROJECT_DIR/tdd.config.json text list names
+  local top=$1 config text list names
+  while [[ $top == /* && ! -e $top/.git ]]; do top=${top%/*}; done
+  config=${top:-$1}/tdd.config.json
   if [[ ! -e $config ]]; then
+    # A worktree has the settings of the main checkout.
+    [[ ! -f $top/.git ]] || return
     echo 'src|tests'
     return
   fi
@@ -31,8 +36,10 @@ folder_names() {
 }
 
 # Matching a large payload is slower than starting Node.
-if ((${#payload} < 10000)) && names=$(folder_names); then
+cwd='"cwd": ?"([^"\\]+)"'
+if ((${#payload} < 10000)) && [[ $payload =~ $cwd ]] && names=$(folder_names "${BASH_REMATCH[1]}") &&
+  own=$(folder_names "$CLAUDE_PROJECT_DIR"); then
   shopt -s nocasematch
-  [[ $payload =~ $names|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
+  [[ $payload =~ $names|$own|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
 fi
 node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" <<<"$payload" || exit 2

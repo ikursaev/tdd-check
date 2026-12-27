@@ -23,10 +23,11 @@ function markTold(refused) {
   }
 }
 
-if (!payload.stop_hook_active && !hasOwnGate(project) && readConfig(project).judgeInBackground) {
+if (!payload.stop_hook_active && !hasOwnGate(project)) {
   const agent = payload.agent_id ?? null
   const isOwn = (record) => record.session === payload.session_id && record.agent === agent && !record.told
-  const refused = await refusalsOf(checkoutsOf(project), isOwn)
+  const checkouts = checkoutsOf(project).filter((checkout, _, all) => readConfig(checkout, all).judgeInBackground)
+  const refused = await refusalsOf(checkouts, isOwn)
   if (refused.length > 0) {
     markTold(refused)
     console.error(`TDD check: these writes ran, but are refused. Undo or correct each; no commit passes until then.\n${listed(refused)}`)

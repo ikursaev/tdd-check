@@ -4,7 +4,7 @@
 // after this, refuses a write without a marker, so a mod that didn't load or failed never lets one pass. The model
 // judges a write before it runs, or in the background while the agent goes on (background.js).
 import { adoptOrphans, runAndJudge } from './background.js'
-import { checkoutOf, settingsOf } from './checkout.js'
+import { checkoutOf } from './checkout.js'
 import { compareLeft, noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits } from './config.js'
 import { askModel, promptFor } from './judge.js'
@@ -79,17 +79,15 @@ async function onWrite($, e, next) {
 }
 
 /** Before a commit. The gate and the git hook wait for the verdicts and refuse the commit without them. */
-async function judgeLeft($, settings) {
-  if (settings.judgeInBackground) await compareLeft($, settings)
-  if (settings.judgeInBackground) await adoptOrphans($)
+async function judgeLeft($) {
+  await compareLeft($)
+  await adoptOrphans($)
 }
 
 async function onCommand($, e, next) {
   // Whatever goes wrong here, the gate decides.
-  const settings = await settingsOf($).catch(() => null)
-  if (settings !== null && commits(e.command)) await judgeLeft($, settings).catch(() => {})
-  if (settings === null || !settings.judgeInBackground) return next(e)
-  return runCompared($, e, settings, async () => next(e))
+  if (commits(e.command)) await judgeLeft($).catch(() => {})
+  return runCompared($, e, async () => next(e))
 }
 
 export function register(on) {

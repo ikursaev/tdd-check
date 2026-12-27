@@ -113,6 +113,20 @@ test('tdd.config.json sets the checked folders, a worktree inside one included',
   expect(seen.ran).toBe(checked.length + others.length)
 })
 
+test('a worktree with a tdd.config.json of its own is held to that one, and can correct it', async ($, on) => {
+  const seen = session(on, () => PASS, { folders: ['lib'] })
+  seen.files['/wt/a/tdd.config.json'] = '{"folders": ["app"]}'
+  for (const file_path of ['/wt/a/app/x.py', '/wt/a/lib/x.py', '/repo/build/b/lib/x.py']) {
+    await $.tool.call({ tool: 'Write', file_path, content: 'x = 1\n' })
+  }
+  expect(markers(seen).map(([, text]) => text)).toEqual(['/wt/a/app/x.py\n', '/repo/build/b/lib/x.py\n'])
+  seen.files['/wt/a/tdd.config.json'] = '{"folder": ["app"]}'
+  const result = await $.tool.call({ tool: 'Write', file_path: '/wt/a/app/y.py', content: 'x = 1\n' })
+  expect(String(result.deny).includes('unknown key "folder"')).toBe(true)
+  const corrected = await $.tool.call({ tool: 'Write', file_path: '/wt/a/tdd.config.json', content: '{}' })
+  expect(corrected.deny).toBe(undefined)
+})
+
 test('tdd.config.json sets the model and the files the mod leaves alone', async ($, on) => {
   const seen = session(on, () => PASS, { model: 'sonnet', skip: { files: ['src/gen/**'], exclude: ['src/gen/main.py'] } })
   await $.tool.call({ tool: 'Write', file_path: '/repo/src/gen/a.py', content: 'x = 1\n' })

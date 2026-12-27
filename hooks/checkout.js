@@ -37,14 +37,28 @@ async function holderOf($, path, project) {
   return null
 }
 
-async function settingsIn($, { root }) {
-  const config = `${root}/${CONFIG}`
-  return parseConfig((await $.fs.exists(config)) ? await $.fs.read(config) : null)
+/**
+ * The settings of a checkout: the file at its top, or else that of the main checkout. Throws when they are wrong. The
+ * gate has the same rule (readConfig in ../gate/project.mjs).
+ */
+async function settingsIn($, checkout) {
+  const repository = await repositoryOf($, checkout)
+  const tops = repository?.endsWith('/.git') ? [checkout, repository.slice(0, -'/.git'.length)] : [checkout]
+  for (const top of tops) {
+    const config = `${top}/${CONFIG}`
+    if (await $.fs.exists(config)) return parseConfig(await $.fs.read(config))
+  }
+  return parseConfig(null)
 }
 
-/** The project's settings. Throws when the config is wrong. */
-export async function settingsOf($) {
-  return settingsIn($, await projectOf($))
+/**
+ * Those of the checkouts whose writes are judged in the background, as { checkout, settings }. One with wrong settings
+ * is left to the gate.
+ */
+export async function judgedInBackground($, checkouts) {
+  const settled = await Promise.allSettled(checkouts.map((checkout) => settingsIn($, checkout)))
+  const places = checkouts.map((checkout, index) => ({ checkout, settings: settled[index].value }))
+  return places.filter(({ settings }) => settings?.judgeInBackground)
 }
 
 /** The project's checkouts: its git worktrees, or its folder without git. */
@@ -56,16 +70,14 @@ export async function checkoutsOf($) {
 }
 
 /**
- * The project's checkout that holds the file in a checked folder, with the project's settings, or null. Throws when
- * the config is wrong.
+ * The project's checkout that holds the file in a checked folder, with its settings, or null. Throws when they are
+ * wrong.
  */
 export async function checkoutOf($, path) {
   if (!path.startsWith('/') || /\/\.{1,2}\//.test(path)) return null
-  const project = await projectOf($)
-  // The way to correct a wrong config.
-  if (path === `${project.root}/${CONFIG}`) return null
-  const checkout = await holderOf($, path, project)
-  if (checkout === null) return null
-  const settings = await settingsIn($, project)
+  const checkout = await holderOf($, path, await projectOf($))
+  // Its settings can always be written: the way to correct wrong ones.
+  if (checkout === null || path === `${checkout}/${CONFIG}`) return null
+  const settings = await settingsIn($, checkout)
   return isChecked(path.slice(checkout.length + 1), settings) ? { checkout, settings } : null
 }

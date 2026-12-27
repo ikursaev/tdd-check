@@ -81,7 +81,7 @@ The text rules refuse a command whose text looks like a write to a checked folde
 Not seen: a script that writes to a worktree its command doesn't name. Changes that another program or the user makes while a command runs, or goes on in the background, are taken for the command's.
 
 ## Settings
-`tdd.config.json` at the top of the project. Defaults:
+`tdd.config.json` at the top of the project. A worktree with a file of its own goes by that one, any other by that of the main checkout. Defaults:
 
 ```json
 {
