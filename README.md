@@ -109,7 +109,7 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 - `model`: judges the writes. A cheaper one is less careful.
 - `effort`: how hard it works on each: `low`, `medium`, `high`, `xhigh` or `max`. With `null` the model takes its own default, whatever the session's effort is.
 - `maxEvents`: how many of the session's last prompts and tool calls it reads with a write, from 1 to 100. Raise it when a failing test is often further back; more of them cost more tokens and can distract it.
-- `fastPath`: `true` passes a change that adds exactly one test without the model, in Python, JavaScript and TypeScript. Saves a call, but nobody then checks the test, what else the change holds, or whether the code before it still needed a cleanup.
+- `fastPath`: `true` passes a change that adds exactly one test to a test file without the model, in Python, JavaScript and TypeScript. Saves a call, but nobody then checks the test, what else the change holds, or whether the code before it still needed a cleanup.
 - `judgeInBackground`: see [Verdicts](#verdicts).
 - `newTests`: runs the tests that a write or a shell command adds, and those that failed again after later changes. Each run is stopped after `seconds`. See [Test runners](#test-runners).
   - `commands`: how to run which test files, where the defaults don't fit. The first block with a matching pattern counts. The patterns are those of `skip`, from the top of the checkout.

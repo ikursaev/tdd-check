@@ -28,16 +28,20 @@ test('a pass leaves a marker that names the file, then the write runs', async ($
   expect(seen.ran).toBe(1)
 })
 
-test('an import edit passes without the model, a single new test only with fastPath', async ($, on) => {
+test('an import edit passes without the model, a single new test in a test file only with fastPath', async ($, on) => {
   const seen = session(on, () => answer('{"kind":"violation","reason":"asked"}'))
   await $.tool.call(edit('import os\n', 'import os\nimport sys\n'))
   expect(seen.prompts.length).toBe(0)
-  const newTest = edit('LIMIT = 3\n', 'LIMIT = 3\n\n\ndef test_a():\n    assert LIMIT == 4\n')
+  const [TEST, BODY] = ['/repo/tests/test_a.py', 'def test_a():\n    assert LIMIT == 4\n']
+  Object.assign(seen.files, { [TEST]: OLD, '/repo/tests/test_b.py': OLD })
+  const newTest = edit('LIMIT = 3\n', `LIMIT = 3\n\n\n${BODY}`, TEST)
   expect((await $.tool.call(newTest)).deny).toBe('TDD check: asked')
   seen.files['/repo/tdd.config.json'] = '{"judgeInBackground": false, "fastPath": true}'
   await $.tool.call(newTest)
+  await $.tool.call(edit('LIMIT = 3\n', `LIMIT = 3\n\n\nasync ${BODY}`, '/repo/tests/test_b.py'))
   expect(seen.prompts.length).toBe(1)
-  expect(markers(seen).length).toBe(2)
+  expect(markers(seen).length).toBe(3)
+  expect((await $.tool.call(edit('LIMIT = 3\n', `LIMIT = 3\n\n\n${BODY}`))).deny).toBe('TDD check: asked')
 })
 
 test('an import edit and a single new test pass in JavaScript too, a test only in a test file', async ($, on) => {
