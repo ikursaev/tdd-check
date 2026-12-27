@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook (Bash): tdd-gate.mjs, started only for a call that could break a rule. Every rule needs a checked
+# PreToolUse hook (Bash, Monitor): tdd-gate.mjs, started only for a call that could break a rule. Every rule needs a checked
 # folder's name or one of the words below in the command, so a payload without any passes here, before Node starts. A
 # new rule in tdd-rules.mjs that can match without them must add its word. Any failure blocks the call (exit 2).
 payload=$(cat) # not $(</dev/stdin), which can't open a socket

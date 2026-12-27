@@ -86,6 +86,8 @@ async function judgeLeft($) {
 }
 
 async function onCommand($, e, next) {
+  // A Monitor may listen to a socket instead.
+  if (e.command === undefined) return next(e)
   // Whatever goes wrong here, the gate decides.
   if (commits(e.command)) await judgeLeft($).catch(() => {})
   return runCompared($, e, async () => next(e))
@@ -96,6 +98,6 @@ const onNotebook = ($, e, next) => runCompared($, { ...e, command: e.notebook_pa
 
 export function register(on) {
   on('tool.call', { tool: ['Write', 'Edit'] }, onWrite)
-  on('tool.call', { tool: 'Bash' }, onCommand)
+  on('tool.call', { tool: ['Bash', 'Monitor'] }, onCommand)
   on('tool.call', { tool: 'NotebookEdit' }, onNotebook)
 }

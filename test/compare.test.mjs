@@ -351,6 +351,27 @@ test('the text rules hold for a worktree that is not compared, by its own folder
   }
 })
 
+test('what a Monitor writes is judged by the next commit, like that of a command in the background', async () => {
+  put('build/x/w.py', "import os\nopen(os.path.join('sr' + 'c', 'a.py'), 'a').write('x = 1\\n')\n")
+  const [tool, tool_use_id, command] = ['Monitor', `t${(count += 1)}`, 'python3 build/x/w.py']
+  const ask = (tool_input) => runHook('PreToolUse', main, { tool_name: tool, tool_input, tool_use_id, cwd: main }, { tool, env })
+  const said = {}
+  await handlerOf(tool)($, { tool, tool_use_id, command }, async () => {
+    for (const [name, input] of Object.entries({ command: { command }, write: { command: 'echo x > src/a.py' }, socket: { ws: { url: 'ws://localhost' } } })) {
+      const { status, stdout } = ask(input)
+      said[name] = status !== 0 || /"deny"/.test(stdout)
+    }
+    assert.equal(sh(command).status, 0)
+    return { result: { taskId: 'm1' } }
+  })
+  await quiet()
+  assert.deepEqual([said, world.judged], [{ command: false, write: true, socket: false }, []])
+  const socket = { tool, tool_use_id: 'socket', ws: { url: 'ws://localhost' } }
+  assert.deepEqual(await handlerOf(tool)($, socket, async () => ({ result: { taskId: 'm2' } })), { result: { taskId: 'm2' } })
+  assert.equal((await bash('git commit -qam x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
 test('an edit of a notebook is judged once it ran, like the writes of a command', async () => {
   put('src/n.ipynb', '{"cells": []}\n')
   const tool_input = { notebook_path: join(main, 'src/n.ipynb'), new_source: 'x = 1' }

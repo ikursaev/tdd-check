@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse hook (Bash, Write, Edit, NotebookEdit): the TDD gate of a Claude Code session.
+// PreToolUse hook (Bash, Monitor, Write, Edit, NotebookEdit): the TDD gate of a Claude Code session.
 //
 // A write to a guarded file needs the marker that the mod (../hooks/register.js) leaves for each call it passed.
 // No marker means the mod didn't run, and the write is refused. Shell commands are held to commit.mjs, and to
@@ -100,6 +100,7 @@ async function writesSettings(path) {
 const isCovered = (command, config, checkout) =>
   config.judgeInBackground &&
   isCompared(checkout, payload.tool_use_id) &&
+  payload.tool_name === 'Bash' &&
   !payload.tool_input.run_in_background &&
   !leavesJobs(shellText(command))
 
@@ -127,6 +128,8 @@ async function brokenRule(command) {
 }
 
 function commandRefusal(command) {
+  // A Monitor may listen to a socket instead.
+  if (command === undefined && payload.tool_input.ws !== undefined) return null
   if (typeof command !== 'string') throw new Error('tdd-gate: the Bash call has no command')
   return reasonOf(() => brokenRule(command))
 }
@@ -135,7 +138,7 @@ const { command, file_path, notebook_path } = payload.tool_input
 // The check before Node (tdd-gate.sh) found that the command names tdd.config.json and can break no rule.
 const onlySettings = process.argv[2] === 'settings'
 
-const path = payload.tool_name === 'Bash' ? null : resolve(payload.cwd ?? project, file_path ?? notebook_path)
+const path = ['Bash', 'Monitor'].includes(payload.tool_name) ? null : resolve(payload.cwd ?? project, file_path ?? notebook_path)
 
 function refusalOf() {
   if (path === null) return onlySettings ? null : commandRefusal(command)

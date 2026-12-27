@@ -75,10 +75,10 @@ The mod compares the checked folders before and after each command, so what a co
 - **Many files:** when more than 10 need the model, none is judged. Their commit is refused until the command is undone or done in smaller steps.
 - **Which folders:** those of the checkout the command starts in, and of the worktrees it names.
 - **Write and commit in one command:** the commit is refused.
-- **What goes on after its answer** (`run_in_background`, jobs with `&`): each `git commit` that Claude runs has judged what is new since, for 15 minutes from the start of the command.
+- **What goes on after its answer** (`run_in_background`, jobs with `&`, the `Monitor` tool): each `git commit` that Claude runs has judged what is new since, for 15 minutes from the start of the command.
 - **When the comparison fails:** before the command, the text rules hold. After it, a commit of what changed since is refused, and the next `git commit` that Claude runs compares again.
 
-The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background, commands that start a job (`&`, `setsid`, `nohup`), and with `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&` and name no checkout of it.
+The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background and in a `Monitor`, commands that start a job (`&`, `setsid`, `nohup`), and with `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&` and name no checkout of it.
 
 Not seen: a script that writes to a worktree its command doesn't name. Changes that another program or the user makes while a command runs, or goes on in the background, are taken for the command's.
 

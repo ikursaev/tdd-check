@@ -175,6 +175,17 @@ test('a folder right after a short option names its checkout', () => {
   assert.equal(run(project, `cd ${parent} && echo x > my-d${name}/src/a.py`), null)
 })
 
+test('a Monitor is held to the text rules, also where the mod compares, and may read or listen to a socket', () => {
+  const project = repository()
+  const monitor = (tool_input) => refusal(project, 'Monitor', tool_input)
+  assert.equal(monitor({ command: 'tail -f src/a.py' }), null)
+  assert.equal(monitor({ ws: { url: 'ws://localhost/src' } }), null)
+  mkdirSync(join(project, '.tdd/running'), { recursive: true })
+  writeFileSync(join(project, '.tdd/running/toolu_1.json'), '{}')
+  assert.equal(run(project, 'echo x > src/a.py'), null)
+  assert.match(monitor({ command: 'echo x > src/a.py' }), /Edit\/Write/)
+})
+
 test('the shell check before Node lets no broken rule through', () => {
   const project = repository()
   const commands = [

@@ -279,7 +279,8 @@ async function finish($, call, places, answer) {
     await forgetAll($, places, call.id)
     return []
   }
-  if (answer?.result?.backgroundTaskId) {
+  // A Monitor's has only a `taskId`.
+  if (answer?.result?.backgroundTaskId ?? answer?.result?.taskId) {
     await Promise.all(places.map(({ checkout, record }) => goOn($, checkout, call.id, record)))
     return []
   }
