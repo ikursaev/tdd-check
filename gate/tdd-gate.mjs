@@ -18,6 +18,9 @@ import { forbiddenCommands } from './tdd-rules.mjs'
 const NOT_LOADED =
   'the tdd-check mod did not run for this write, so nothing checked it. Changing the write does not help. Stop and ' +
   'ask the user to run /reload-plugins or to start the session again, in a folder that Claude Code trusts.'
+const NOTEBOOK =
+  'an edit of a notebook is judged only after it ran, and `judgeInBackground` is false here. Stop and ask the user to ' +
+  'make the edit, or to add the notebook to skip.files in tdd.config.json.'
 const LEADING_CD =
   /^[ \t]*cd[ \t]+(?:--[ \t]+)?(?:([/][A-Za-z0-9_./-]*)|'([/][^'\r\n]*)'|"([/][^"$`\\\r\n]*)")[ \t]+&&(?!&)/
 const DAY = 24 * 60 * 60 * 1000
@@ -41,8 +44,11 @@ function writeRefusal(path) {
   const checkout = holderOf(file, checkouts)
   // Its settings can always be written: the way to correct wrong ones.
   if (checkout === undefined || file === join(checkout, CONFIG)) return null
-  if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), readConfig(checkout, checkouts))) return null
+  const config = readConfig(checkout, checkouts)
+  if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), config)) return null
   const id = payload.tool_use_id
+  if (payload.tool_name === 'NotebookEdit' && !config.judgeInBackground) return NOTEBOOK
+  if (payload.tool_name === 'NotebookEdit' && isCompared(checkout, id)) return null
   if (!/^[A-Za-z0-9_-]+$/.test(id ?? '')) return NOT_LOADED
   const marker = join(checkout, '.tdd/passed', id)
   if (!existsSync(marker) || readFileSync(marker, 'utf8') !== `${path}\n`) return NOT_LOADED

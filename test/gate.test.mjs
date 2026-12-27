@@ -80,6 +80,12 @@ test('every way to name a guarded file needs a marker', () => {
   assert.notEqual(refusal(project, 'NotebookEdit', { notebook_path: `${project}/src/a.ipynb` }), null)
 })
 
+test('without judgeInBackground an edit of a notebook is refused with what to do', () => {
+  const project = repository()
+  writeFileSync(join(project, 'tdd.config.json'), '{"judgeInBackground": false}')
+  assert.match(refusal(project, 'NotebookEdit', { notebook_path: `${project}/src/a.ipynb` }), /judged only after it ran[^]*skip\.files/)
+})
+
 test('other files need none', () => {
   const project = repository()
   for (const name of ['docs/a.md', 'webapp/src/a.ts', 'docs/src-notes.md']) {

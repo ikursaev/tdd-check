@@ -85,7 +85,7 @@ const $ = {
     },
   },
 }
-const handlerOf = (tool) => handlers.find(([tools]) => tools.includes(tool))[1]
+const handlerOf = (tool) => handlers.find(([tools]) => tools.includes(tool))?.[1] ?? (async ($, e, next) => next(e))
 
 /** Waits for what the mod does in the background. */
 async function quiet() {
@@ -347,6 +347,20 @@ test('the text rules hold for a worktree that is not compared, by its own folder
       assert.equal((await bash('echo "x = 1" >> src/a.py')).refused, null)
     }
   }
+})
+
+test('an edit of a notebook is judged once it ran, like the writes of a command', async () => {
+  put('src/n.ipynb', '{"cells": []}\n')
+  const tool_input = { notebook_path: join(main, 'src/n.ipynb'), new_source: 'x = 1' }
+  const [tool, tool_use_id] = ['NotebookEdit', `t${(count += 1)}`]
+  let refused
+  await handlerOf(tool)($, { tool, tool_use_id, ...tool_input }, async () => {
+    refused = runHook('PreToolUse', main, { tool_name: tool, tool_input, tool_use_id, cwd: main }, { tool, env }).stdout
+    put('src/n.ipynb', '{"cells": ["x = 1"]}\n')
+    return { result: {} }
+  })
+  await quiet()
+  assert.deepEqual([refused, world.judged, running()], ['', ['src/n.ipynb'], []])
 })
 
 test('a command that writes and commits is refused at the commit', async () => {

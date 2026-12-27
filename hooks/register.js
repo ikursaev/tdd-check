@@ -90,7 +90,11 @@ async function onCommand($, e, next) {
   return runCompared($, e, async () => next(e))
 }
 
+/** What the file will hold is known only afterwards, so it is compared like a command that names the notebook. */
+const onNotebook = ($, e, next) => runCompared($, { ...e, command: e.notebook_path }, async () => next(e))
+
 export function register(on) {
   on('tool.call', { tool: ['Write', 'Edit'] }, onWrite)
   on('tool.call', { tool: 'Bash' }, onCommand)
+  on('tool.call', { tool: 'NotebookEdit' }, onNotebook)
 }

@@ -66,6 +66,8 @@ A write runs at once and is judged meanwhile, usually within 5 seconds. If it is
 
 With `judgeInBackground: false`, each write waits for its verdict and a refused one never runs.
 
+An edit of a notebook (`NotebookEdit`) is compared before and after, like a shell command. With `judgeInBackground: false` it is refused.
+
 ## Shell commands
 The mod compares the checked folders before and after each command, so what a command's text says doesn't matter. The agent gets the command's answer once its changes are found and its new tests have run; the model judges them while it goes on. The comparison takes about 0.2 seconds per command with 6,000 checked files, and 0.4 when the command changed one.
 
