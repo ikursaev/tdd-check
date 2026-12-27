@@ -122,6 +122,17 @@ test('a checkout with its git folder elsewhere, like a submodule, is guarded by 
   assert.equal(run(project, 'echo x > src/a.py'), null)
 })
 
+test('a submodule inside a worktree is held to its own settings', () => {
+  const outer = repository()
+  const worktree = join(folder(), 'w')
+  git(outer, 'worktree', 'add', '-q', worktree)
+  const project = join(worktree, 'm')
+  mkdirSync(join(outer, '.git/worktrees/w/modules'))
+  git(worktree, 'init', '-q', '--separate-git-dir', join(outer, '.git/worktrees/w/modules/m'), project)
+  configure(project, { folders: ['lib'] })
+  assert.match(run(project, 'echo x > lib/a.py'), /Edit\/Write/)
+})
+
 test('a shell write is refused unless it runs elsewhere', () => {
   const project = repository()
   const other = repository()

@@ -23,8 +23,8 @@ all_names() {
     read -r line <"$common" || return
     common=${line#gitdir: }
     [[ $common == /* ]] || common=$top/$common
-    common=${common%/worktrees/*}
-    [[ $common == */.git ]] || return # a submodule and the like
+    [[ $common =~ ^(.*/[.]git)/worktrees/[^/]+$ ]] || return # a submodule and the like
+    common=${BASH_REMATCH[1]}
   fi
   folder_names "${common%/.git}" || return
   for file in "$common"/worktrees/*/gitdir; do
