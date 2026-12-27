@@ -10,7 +10,7 @@ import { ConfigError, commits } from './config.js'
 import { askModel, promptFor } from './judge.js'
 import { TEST_FILE as JAVASCRIPT_TEST } from './javascript.js'
 import { isMechanicalEdit } from './mechanical.js'
-import { countAdded, withNewTests } from './new-tests.js'
+import { countAdded, testWrite } from './new-tests.js'
 import { codeLines } from './python.js'
 
 const AGAIN = 'Send the same call again; if that fails too, stop and report it.'
@@ -71,7 +71,7 @@ async function checkWrite($, e, next, place) {
     await leaveMarker($, e, place.checkout)
     hasRun = true
     if (place.settings.judgeInBackground) await noteWrite($, place.checkout, e.file_path.slice(place.checkout.length + 1))
-    return withNewTests($, e, place, texts, await next(e))
+    return testWrite($, e, place, texts, await next(e))
   }
   try {
     if (!place.settings.judgeInBackground) return await judgeAndRun($, e, place, texts, run)

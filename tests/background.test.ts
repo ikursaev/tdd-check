@@ -181,6 +181,55 @@ test('only new tests are run, and none when newTests.run is false or the write f
   expect(seen.commands.length).toBe(1)
 })
 
+test('a new test that failed is run again after each change until it passes', async ($, on) => {
+  const seen = session(on, () => PASS)
+  await $.tool.call(write(TEST, ONE))
+  const failed = await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  expect(failed.context).toEqual(['TDD check ran test_one again (exit 1):\n1 failed'])
+  seen.test = () => ({ exitCode: 0, stdout: '1 passed', stderr: '' })
+  const passed = await $.tool.call(edit('LIMIT = 4', 'LIMIT = 5'))
+  expect(passed.context).toEqual(['TDD check ran test_one again (exit 0):\n1 passed'])
+  expect(seen.commands.map((argv) => argv.slice(4))).toEqual(Array(3).fill([TEST, '-k', 'test_one']))
+  await $.tool.call(edit('LIMIT = 5', 'LIMIT = 6'))
+  await $.tool.call(write('/repo/tests/test_b.py', ONE))
+  await $.tool.call(edit('LIMIT = 6', 'LIMIT = 7'))
+  expect(seen.commands.length).toBe(4)
+})
+
+test('a failed test is not run again after a change that cannot matter to it: another agent, worktree or language', async ($, on) => {
+  const seen = session(on, () => PASS)
+  await $.tool.call(write(TEST, ONE))
+  await $.tool.call({ ...write('/repo/src/b.py', 'B = 1\n'), agentId: 'a1' })
+  await $.tool.call(write('/wt/a/src/b.py', 'B = 1\n'))
+  await $.tool.call(write('/repo/src/b.ts', 'export const b = 1\n'))
+  expect(seen.commands.length).toBe(1)
+  await $.tool.call(write('/repo/src/b.html', '<p></p>\n'))
+  expect(seen.commands.length).toBe(2)
+})
+
+test('a failed test is not run again once it is renamed or its file is gone', async ($, on) => {
+  const seen = session(on, () => PASS)
+  await $.tool.call(write(TEST, ONE))
+  await $.tool.call(edit('test_one', 'test_uno', TEST))
+  expect(seen.commands.map((argv) => argv.at(-1))).toEqual(['test_one', 'test_uno'])
+  delete seen.files[TEST]
+  await $.tool.call(edit('LIMIT = 3', 'LIMIT = 4'))
+  expect(seen.commands.length).toBe(2)
+})
+
+test('a failed test is run again ten times at most, and never when its command is not found', async ($, on) => {
+  const seen = session(on, () => PASS)
+  await $.tool.call(write(TEST, ONE))
+  const contexts: string[] = []
+  for (let i = 3; i < 15; i += 1) contexts.push(String((await $.tool.call(edit(`LIMIT = ${i}`, `LIMIT = ${i + 1}`))).context))
+  expect(seen.commands.length).toBe(11)
+  expect(contexts.map((text) => text.includes('Run it yourself from now on.'))).toEqual(Array.from({ length: 12 }, (_, i) => i === 9))
+  seen.test = () => ({ exitCode: 127, stdout: '', stderr: 'pytest: command not found' })
+  await $.tool.call(write('/repo/tests/test_b.py', ONE))
+  await $.tool.call(edit('LIMIT = 15', 'LIMIT = 16'))
+  expect(seen.commands.length).toBe(12)
+})
+
 test('a new test that cannot be run changes nothing but the note', async ($, on) => {
   const seen = session(on, () => PASS)
   seen.test = () => {
@@ -205,10 +254,28 @@ test('a new JavaScript test is run by the runner of its package, in its folder',
   expect(seen.folders).toEqual(['/repo/packages/a'])
   expect(result.context).toEqual(['TDD check ran adds (1), b (exit 1):\n1 failed'])
   await $.tool.call(edit("it('b'", "import { it } from 'vitest'\nit('c', () => {})\nit('b'", JS_TEST))
-  expect(seen.commands[1].slice(4)).toEqual([JS_TEST, '--testNamePattern=c'])
+  expect(seen.commands[1].slice(4)).toEqual([JS_TEST, '--testNamePattern=adds \\(1\\)|b|c'])
   expect(seen.folders[1]).toBe('/repo')
   await $.tool.call(write('/repo/packages/b.test.mjs', "import test from 'node:test'\ntest('d', () => {})\n"))
   expect(seen.commands[2].slice(4)).toEqual(['--test-name-pattern=d', '/repo/packages/b.test.mjs'])
+})
+
+test('newTests.commands gives a test file the command of the first block it matches', async ($, on) => {
+  const commands = [
+    { files: ['webapp/tests/component/**'], command: 'heavy vitest run' },
+    { files: ['webapp/tests/**', '**/*.py'], command: 'light run' },
+  ]
+  const seen = session(on, () => PASS, { folders: ['tests', 'webapp/tests'], newTests: { commands } })
+  seen.test = () => ({ exitCode: 0, stdout: '', stderr: '' })
+  seen.files['/repo/webapp/package.json'] = '{"devDependencies": {"vitest": "5"}}'
+  const files = ['/repo/webapp/tests/component/a.test.ts', '/repo/webapp/tests/b.test.ts']
+  for (const file of files) await $.tool.call(write(file, "it('a', () => {})\n"))
+  await $.tool.call(write(TEST, ONE))
+  expect(seen.commands.map((argv) => argv[2].split('\n').at(-1))).toEqual(['heavy vitest run "$@"', 'light run "$@"', 'light run "$@"'])
+  expect(seen.commands.map((argv) => argv.slice(4))).toEqual([[files[0], '--testNamePattern=a'], [files[1]], [TEST, '-k', 'test_one']])
+  expect(seen.folders).toEqual(['/repo/webapp', '/repo/webapp', '/repo'])
+  await $.tool.call(write('/wt/a/webapp/tests/component/c.test.ts', "import { it } from 'vitest'\nit('a', () => {})\n"))
+  expect(seen.commands[3][2].endsWith('\nheavy vitest run "$@"')).toBe(true)
 })
 
 test('without a plain name the whole file is run, and nothing without a known runner', async ($, on) => {

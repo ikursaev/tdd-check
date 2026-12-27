@@ -16,7 +16,8 @@ const DEFAULTS = {
   maxEvents: 10,
   fastPath: false,
   judgeInBackground: true,
-  newTests: { run: true, command: 'pytest -q', jsCommand: null, seconds: 60 },
+  // `command` and `jsCommand` are for the Python and the JavaScript files that `commands` leaves out.
+  newTests: { run: true, seconds: 60, commands: [], command: 'pytest -q', jsCommand: null },
   skip: { files: ['**/*.md'], exclude: [] },
 }
 
@@ -74,7 +75,14 @@ export function parseConfig(text) {
   demand(isText(model), 'model must be a text')
   demand(isText(newTests.command), 'newTests.command must be a text')
   demand(newTests.jsCommand === null || isText(newTests.jsCommand), 'newTests.jsCommand must be a text, or null to have it found')
-  const { seconds } = newTests
+  const { seconds, commands } = newTests
+  demand(Array.isArray(commands), 'newTests.commands must be a list')
+  for (const [index, block] of commands.entries()) {
+    const where = `newTests.commands[${index}]`
+    onlyKeys(block, ['files', 'command'], where)
+    demand(isTexts(block.files) && block.files.length > 0, `${where}.files must be a list of at least one pattern`)
+    demand(isText(block.command), `${where}.command must be a text`)
+  }
   demand(typeof seconds === 'number' && seconds >= 1 && seconds <= 600, 'newTests.seconds must be a number from 1 to 600')
   const switches = {
     fastPath,
@@ -96,10 +104,15 @@ function matchesPattern(path, pattern) {
 /** The text as a regular expression that matches it. */
 const escaped = (text) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
 
+const matchesOne = (path, patterns) => patterns.some((pattern) => matchesPattern(path, pattern))
+
 /** Whether every check leaves a file alone. Its path is relative to its checkout. */
-export function isSkipped(path, { skip }) {
-  const matches = (patterns) => patterns.some((pattern) => matchesPattern(path, pattern))
-  return matches(skip.files) && !matches(skip.exclude)
+export const isSkipped = (path, { skip }) => matchesOne(path, skip.files) && !matchesOne(path, skip.exclude)
+
+/** The command the settings give a test file, or null to have it found. Its path is relative to its checkout. */
+export function commandFor(path, { commands, command, jsCommand }) {
+  const block = commands.find(({ files }) => matchesOne(path, files))
+  return block?.command ?? (path.endsWith('.py') ? command : jsCommand)
 }
 
 /** Whether writes to a file are checked: it lies in a checked folder. Some file systems ignore case. */

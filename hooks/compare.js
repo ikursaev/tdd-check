@@ -16,7 +16,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf } from './checkout.js'
 import { isChecked } from './config.js'
-import { runAddedTests } from './new-tests.js'
+import { testCommand } from './new-tests.js'
 
 const MOST_JUDGED = 10
 const MOST_READ = 100
@@ -227,7 +227,7 @@ async function judgeChanges($, call, settings, needsModel, checkout, before) {
     await runAndJudge($, write, { checkout, settings }, texts, needsModel(path), async () => null)
     await noteWrite($, checkout, file, now)
   }
-  inBackground($, runAddedTests($, call, { checkout, settings }, writes), testing)
+  inBackground($, testCommand($, call, { checkout, settings }, writes), testing)
   return null
 }
 

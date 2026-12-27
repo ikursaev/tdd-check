@@ -17,7 +17,7 @@ Both use the same TDD rules, and both read the session to see whether a failing 
 | Runs as | A mod inside the session, with a gate of hooks | A hook that starts a program for each call |
 | A write | Runs at once, judged meanwhile. A refused one must be undone (`judgeInBackground: false` judges first) | Judged first. A refused one never runs |
 | Files changed by shell commands | Judged like a write | Not judged by the TDD rule. Command patterns can block them |
-| New tests | Python, JavaScript, TypeScript: run at once, the agent and the judge see the result | The agent runs them |
+| New tests | Python, JavaScript, TypeScript: run at once, and again after each change until they pass. The agent and the judge see the results | The agent runs them |
 | Passes without the model | Python, JavaScript, TypeScript: imports, comments, deletions. One new test with `fastPath` | Optional fast path for a new test: JavaScript, TypeScript, Python, C#, Ruby, PHP |
 | Commits | A git hook, also for commits from scripts: no refused or unjudged writes, and Claude's changed test files have run (pytest, Vitest, Jest, `node --test`) | Optional rule on the agent's commands: another command must have run before |
 | Judge | Claude, the model you choose | Your agent's own login, or your own validator |
@@ -47,7 +47,7 @@ To remove it, uninstall the plugin. The commit check then does nothing any more;
 |---|---|
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
 | Same, Python, JavaScript or TypeScript: only imports, comments or deletions | Passes without the model. In a file with JSX: only the imports and comments at its top. With `fastPath`, one new test passes too. |
-| Any of these that adds a test, see [Test runners](#test-runners) | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. |
+| Any of these that adds a test, see [Test runners](#test-runners) | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. If it fails, it runs again after each change until it passes, see [Test runners](#test-runners). |
 | Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
 
@@ -92,9 +92,8 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
   "judgeInBackground": true,
   "newTests": {
     "run": true,
-    "command": "pytest -q",
-    "jsCommand": null,
-    "seconds": 60
+    "seconds": 60,
+    "commands": []
   },
   "skip": {
     "files": ["**/*.md"],
@@ -109,18 +108,36 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 - `maxEvents`: how many of the session's last prompts and tool calls it reads with a write, from 1 to 100. Raise it when a failing test is often further back; more of them cost more tokens and can distract it.
 - `fastPath`: `true` passes a change that adds exactly one test without the model, in Python, JavaScript and TypeScript. Saves a call, but nobody then checks the test, what else the change holds, or whether the code before it still needed a cleanup.
 - `judgeInBackground`: see [Verdicts](#verdicts).
-- `newTests`: runs the tests that a write or a shell command adds, stopped after `seconds`. See [Test runners](#test-runners).
-  - `command`: for Python, as `command <file> -k <names>`, in the checkout. One without `pytest` also turns off the rule that Python test files must have run before a commit.
-  - `jsCommand`: for JavaScript and TypeScript, in place of the command that is found: `yarn vitest run`, `npm test --`. One that names neither `vitest`, `jest` nor `--test` gets only the file, and turns off the same rule for these files.
+- `newTests`: runs the tests that a write or a shell command adds, and those that failed again after later changes. Each run is stopped after `seconds`. See [Test runners](#test-runners).
+  - `commands`: how to run which test files, where the defaults don't fit. The first block with a matching pattern counts. The patterns are those of `skip`, from the top of the checkout.
+
+    ```json
+    "commands": [
+      { "files": ["**/*.py"], "command": "uv run pytest -q" },
+      { "files": ["webapp/tests/component/**"], "command": "yarn vitest run --project browser" }
+    ]
+    ```
+
+    Files without a block are run with `pytest -q` or, for JavaScript and TypeScript, with the runner that is found.
+    - Python: `command <file> -k <names>`, in the checkout.
+    - JavaScript and TypeScript: in the folder of the `package.json`. A command that names `vitest`, `jest` or `--test` gets that runner's options for the file and the names, any other only the file.
+    - A command that names none of these runners, nor `pytest` for Python, also turns off the rule that its test files must have run before a commit.
 - `skip`: files every check ignores, unless they match `exclude`. `*` stops at a slash, `**` doesn't. The text rules look at folders only.
 
-`commitCheck`, `blockShellWrites`, `compareShellWrites` and `shellWrites`, from earlier versions, are ignored.
+`commitCheck`, `blockShellWrites`, `compareShellWrites` and `shellWrites`, from earlier versions, are ignored. `newTests.command` (Python) and `newTests.jsCommand` still work, for files without a block in `commands`.
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
 ## Test runners
 - **Python:** pytest, in files named `test_*.py` or `*_test.py`.
 - **JavaScript and TypeScript:** Vitest, Jest and `node --test`, in files named `*.test.*` or `*.spec.*` or in `__tests__`. The runner is the one the file imports, else the one in the nearest `package.json` that has Vitest or Jest. It runs in the folder of that `package.json`, from the project's `node_modules`. For `node --test`, options before `--test` in a script of `package.json` are kept, such as `--import tsx`.
+
+A new test that failed runs again after each change that the same agent makes in the checkout, with Edit, Write or a shell command, so a write takes as long as the test does. It stops:
+- when the test passes. A later change that breaks it goes unnoticed until somebody runs the tests.
+- when the test is renamed or gone, or its command can't be started or takes too long.
+- after 10 reruns.
+
+Changes in the other language don't count: a Python file for a JavaScript test, or the reverse. After one change, the tests of at most 3 files run. A restart of the session forgets which tests failed.
 
 Tests of other runners, such as Playwright, aren't run and don't hold back a commit. Nor do those that take `test` from a file of the project, or that name no runner where `package.json` has both or none.
 

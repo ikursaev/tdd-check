@@ -41,9 +41,11 @@ function setUp(project) {
   }
   if (!process.env.CLAUDE_ENV_FILE) return
   // With another runner no run is recorded, so none is asked for.
-  const { command, jsCommand } = readConfig(project).newTests
-  const lines = runsPytest(command) ? [...FOR_PYTEST] : []
-  if ((jsCommand === null || runnerIn(jsCommand) !== null) && hasPackage(project)) lines.push(...FOR_NODE)
+  const { commands, command, jsCommand } = readConfig(project).newTests
+  const own = commands.map((block) => block.command)
+  const lines = [...own, command].some(runsPytest) ? [...FOR_PYTEST] : []
+  const mayRunNode = [...own, jsCommand].some((one) => one === null || runnerIn(one) !== null)
+  if (mayRunNode && hasPackage(project)) lines.push(...FOR_NODE)
   if (lines.length > 0) appendFileSync(process.env.CLAUDE_ENV_FILE, `${lines.join('\n')}\n`)
 }
 

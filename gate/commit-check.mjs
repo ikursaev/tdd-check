@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConfigError, isSkipped } from '../hooks/config.js'
+import { ConfigError, commandFor, isSkipped, runsPytest } from '../hooks/config.js'
 import * as javascript from '../hooks/javascript.js'
 import { TEST_FILE as PYTHON_TEST } from '../hooks/python.js'
 import { unjudgedWrites } from './compared.mjs'
@@ -34,7 +34,8 @@ function changedInMerge() {
 const textOf = (blob) => git('cat-file', 'blob', blob)
 
 /** Whether a staged Python test file must have run. A module can be named like one and hold no test. */
-const needsPytest = ([path, blob]) => PYTHON_TEST.test(path) && /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(textOf(blob))
+const needsPytest = ([path, blob], { newTests }) =>
+  PYTHON_TEST.test(path) && runsPytest(commandFor(path, newTests)) && /^[ \t]*(?:(?:async[ \t]+)?def test|class Test)/m.test(textOf(blob))
 
 /** Whether a staged JavaScript test file must have run: it holds a test, and its runs can be recorded. */
 function needsRunner([path, blob], { newTests }) {
@@ -43,7 +44,7 @@ function needsRunner([path, blob], { newTests }) {
   if (javascript.testsIn(text).length === 0) return false
   const files = javascript.foldersAbove(path).map((folder) => ({ folder, path: join(top, folder, 'package.json') }))
   const packages = files.filter((file) => existsSync(file.path)).map((file) => ({ folder: file.folder, text: readFileSync(file.path, 'utf8') }))
-  return (javascript.testRunOf(text, packages, newTests.jsCommand)?.runner ?? null) !== null
+  return (javascript.testRunOf(text, packages, commandFor(path, newTests))?.runner ?? null) !== null
 }
 
 /** The staged files as [path, blob], without deleted ones. In a merge, only those that match neither side. */
@@ -72,7 +73,7 @@ function untested(files, config) {
   const { TDD_CHECK_RECORDS, TDD_CHECK_JS_RECORDS } = process.env
   const checked = files.filter(([path]) => !isSkipped(path, config))
   const problemsOf = (tests) => tests.map(problemOf).filter((problem) => problem !== null)
-  const python = problemsOf(TDD_CHECK_RECORDS ? checked.filter(needsPytest) : [])
+  const python = problemsOf(TDD_CHECK_RECORDS ? checked.filter((file) => needsPytest(file, config)) : [])
   const node = problemsOf(TDD_CHECK_JS_RECORDS ? checked.filter((file) => needsRunner(file, config)) : [])
   if (python.length + node.length === 0) return null
   const hint = node.length > 0 ? `\n${KEEP_OPTIONS}` : ''

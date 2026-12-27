@@ -284,6 +284,23 @@ test('new tests are run after the command that wrote them, and the next change w
   configure()
 })
 
+test('a new test that failed is run again after a command that changed the code, until it passes', async () => {
+  configure({ newTests: { command: 'grep -q "return 8" src/a.py #' } })
+  const steps = [
+    ["printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py", ['TDD check ran test_new (exit 1):\n']],
+    ["printf 'def b():\\n    return 3\\n' > src/b.py; pytest --version || true", []],
+    ["printf 'def a():\\n    return 8\\n' > src/a.py; echo 'x = 1' > src/new.py", ['TDD check ran test_new again (exit 0):\n']],
+    ["printf 'def b():\\n    return 4\\n' > src/b.py", []],
+  ]
+  for (const [command, told] of steps) {
+    world.told = []
+    await bash(command)
+    await quiet()
+    assert.deepEqual(world.told, told, command)
+  }
+  configure()
+})
+
 test('the run of a new test is recorded for the commit check', async () => {
   configure({ newTests: { command: 'echo "$PYTHONPATH" #' } })
   await bash("printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py")

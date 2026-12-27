@@ -199,6 +199,8 @@ test('nothing is set up outside git or beside a gate of the project, and no runs
   assert.deepEqual([recorded(), registered()], [undefined, false])
   put(project, { '.claude/settings.json': '{}', 'tdd.config.json': '{"newTests": {"command": "npm test"}}' })
   assert.deepEqual([recorded(), registered()], [undefined, true])
+  put(project, { 'tdd.config.json': '{"newTests": {"command": "npm test", "commands": [{"files": ["a/**"], "command": "uv run pytest"}]}}' })
+  assert.equal(recorded(), '1')
   put(project, { 'tdd.config.json': '{}' })
   assert.equal(recorded(), '1')
 })
@@ -300,6 +302,17 @@ test('JavaScript test files that no known runner runs need no run', () => {
   assert.equal(commit(other), null)
 })
 
+test('a commit needs no run of the test files whose block in newTests.commands names no known runner', () => {
+  const { text } = RUNNERS.jest
+  const project = jsRepository('jest')
+  const python = 'def test_a():\n    pass\n'
+  const commands = [{ files: ['own/**'], command: './run-tests' }]
+  put(project, { 'own/a.test.js': text, 'own/test_a.py': python, 'tdd.config.json': JSON.stringify({ newTests: { commands } }) })
+  assert.equal(commit(project), null)
+  put(project, { 'src/a.test.js': text, 'src/test_a.py': python })
+  assert.match(commit(project), /- src\/test_a\.py \(no run is recorded\)\n- src\/a\.test\.js \(no run is recorded\)\n/)
+})
+
 test('a nested run is not recorded, nor one whose NODE_OPTIONS lost the recorder', () => {
   const { command, text } = RUNNERS.node
   const project = jsRepository('node')
@@ -320,6 +333,8 @@ test('node loads the recorder only in a project with a package.json, beside othe
   assert.equal(start().TDD_CHECK_JS_RECORDS, '1')
   put(project, { 'tdd.config.json': '{"newTests": {"jsCommand": "npm test --"}}' })
   assert.deepEqual([start().NODE_OPTIONS, start().TDD_CHECK_JS_RECORDS], ['--no-warnings', undefined])
+  put(project, { 'tdd.config.json': '{"newTests": {"jsCommand": "npm test --", "commands": [{"files": ["a/**"], "command": "yarn vitest run"}]}}' })
+  assert.equal(start().TDD_CHECK_JS_RECORDS, '1')
   put(project, { 'tdd.config.json': '{}' })
   const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-plugin-')))
   for (const name of ['gate', 'hooks', 'package.json', '.claude-plugin']) cpSync(join(PLUGIN, name), join(plugin, name), { recursive: true })
