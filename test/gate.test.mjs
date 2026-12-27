@@ -134,6 +134,15 @@ test('a command that starts elsewhere but names a worktree does not run elsewher
   assert.match(run(project, `cd ${folder()} && echo x > ${worktree}/src/a.py`), /Edit\/Write/)
 })
 
+test('a folder right after a short option names its checkout', () => {
+  const project = repository()
+  const [parent, name] = [dirname(project), project.split('/').at(-1)]
+  for (const option of [`-d${project}`, `-d${name}`]) {
+    assert.match(run(project, `cd ${parent} && patch ${option} src/a.py < x.diff`), /Edit\/Write/, option)
+  }
+  assert.equal(run(project, `cd ${parent} && echo x > my-d${name}/src/a.py`), null)
+})
+
 test('the shell check before Node lets no broken rule through', () => {
   const project = repository()
   const commands = [

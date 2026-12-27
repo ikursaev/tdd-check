@@ -112,9 +112,12 @@ async function sh($, script, args) {
   return stdout
 }
 
+// Where a word can start: after no other word, or right after short options (`patch -d<folder>`).
+const STARTS = /(^|[^\w.-])(-\w+)?$/
+
 const holds = (text, word) => {
   for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
-    if (!/[\w.-]/.test(text[at - 1] ?? ' ') && !/[\w-]/.test(text[at + word.length] ?? ' ')) return true
+    if (STARTS.test(text.slice(Math.max(0, at - 20), at)) && !/[\w-]/.test(text[at + word.length] ?? ' ')) return true
   }
   return false
 }
