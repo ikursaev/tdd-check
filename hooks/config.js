@@ -16,7 +16,7 @@ const DEFAULTS = {
   maxEvents: 10,
   fastPath: false,
   judgeInBackground: true,
-  // `command` and `jsCommand` are for the Python and the JavaScript files that `commands` leaves out.
+  // `command` and `jsCommand`, from earlier versions, are for the Python and the other files that `commands` leaves out.
   newTests: { run: true, seconds: 60, commands: [], command: 'pytest -q', jsCommand: null },
   skip: { files: ['**/*.md'], exclude: [] },
 }
@@ -56,7 +56,10 @@ function filled(given, base, where) {
   return { ...base, ...given }
 }
 
-/** The settings in the file's text, null when there is no file. A key that is left out keeps its default. */
+/**
+ * The settings in the file's text, null when there is no file. A key that is left out keeps its default. In
+ * `newTests.commands`, the blocks for the files that no block of the project matches come last.
+ */
 export function parseConfig(text) {
   const given = text === null ? {} : parsed(text)
   for (const key of GONE) delete given?.[key]
@@ -73,9 +76,9 @@ export function parseConfig(text) {
   const odd = folders.find((folder) => !FOLDER.test(folder))
   demand(odd === undefined, `folders has "${odd}", which is not a plain path like "src" or "packages/api/src"`)
   demand(isText(model), 'model must be a text')
-  demand(isText(newTests.command), 'newTests.command must be a text')
-  demand(newTests.jsCommand === null || isText(newTests.jsCommand), 'newTests.jsCommand must be a text, or null to have it found')
-  const { seconds, commands } = newTests
+  const { run, seconds, commands, command, jsCommand } = newTests
+  demand(isText(command), 'newTests.command must be a text')
+  demand(jsCommand === null || isText(jsCommand), 'newTests.jsCommand must be a text, or null to have it found')
   demand(Array.isArray(commands), 'newTests.commands must be a list')
   for (const [index, block] of commands.entries()) {
     const where = `newTests.commands[${index}]`
@@ -87,11 +90,12 @@ export function parseConfig(text) {
   const switches = {
     fastPath,
     judgeInBackground,
-    'newTests.run': newTests.run,
+    'newTests.run': run,
   }
   for (const [key, value] of Object.entries(switches)) demand(typeof value === 'boolean', `${key} must be true or false`)
   for (const [key, value] of Object.entries(skip)) demand(isTexts(value), `skip.${key} must be a list of patterns`)
-  return config
+  const others = [{ files: ['**/*.py'], command }, { files: ['**'], command: jsCommand }]
+  return { ...config, newTests: { run, seconds, commands: [...commands, ...others] } }
 }
 
 /** `*` stands for any text without a slash, `**` for any folders. Unlike path.matchesGlob, both match hidden names. */
@@ -110,10 +114,7 @@ const matchesOne = (path, patterns) => patterns.some((pattern) => matchesPattern
 export const isSkipped = (path, { skip }) => matchesOne(path, skip.files) && !matchesOne(path, skip.exclude)
 
 /** The command the settings give a test file, or null to have it found. Its path is relative to its checkout. */
-export function commandFor(path, { commands, command, jsCommand }) {
-  const block = commands.find(({ files }) => matchesOne(path, files))
-  return block?.command ?? (path.endsWith('.py') ? command : jsCommand)
-}
+export const commandFor = (path, { commands }) => commands.find(({ files }) => matchesOne(path, files)).command
 
 /** Whether writes to a file are checked: it lies in a checked folder. Some file systems ignore case. */
 export const isChecked = (path, settings) =>

@@ -204,17 +204,17 @@ export function foldersAbove(path) {
 
 /**
  * How to run a test file, as { runner, folder, command }, or null when no known runner runs it. `packages` are the
- * package.json files above it as { folder, text }, nearest first, and `jsCommand` is that of the settings. The runner
- * is null when that command doesn't tell.
+ * package.json files above it as { folder, text }, nearest first, and `command` is that of the settings or null. The
+ * runner is null when that command doesn't tell.
  */
-export function testRunOf(text, packages, jsCommand) {
+export function testRunOf(text, packages, command) {
   const imported = importedRunner(text)
   if (imported === 'other') return null
   const all = packages.map((one) => ({ folder: one.folder, ...parsed(one.text) }))
   const holder = all.find((one) => (imported === 'node' ? nodeCommand(one) : imported === null ? runnersOf(one).length === 1 : Object.hasOwn(one.dependencies, imported)))
   const runner = imported ?? (holder && runnersOf(holder)[0]) ?? null
   const folder = holder?.folder ?? ''
-  if (jsCommand !== null) return { runner: runnerIn(jsCommand), folder, command: jsCommand }
+  if (command !== null) return { runner: runnerIn(command), folder, command }
   if (runner === null) return null
   return { runner, folder, command: (runner === 'node' && holder && nodeCommand(holder)) || COMMANDS[runner] }
 }
