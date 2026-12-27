@@ -86,6 +86,8 @@ function isCovered(command, config, holder, checkouts) {
 }
 
 function brokenRule(command) {
+  // It may still commit in a checkout, with `git -C`.
+  if (runsElsewhere(command)) return commitRefusal(command, project)
   const checkouts = checkoutsOf(project)
   const holder = holderOf(realPath(payload.cwd ?? project), checkouts)
   const config = readConfig(holder ?? project, checkouts)
@@ -96,7 +98,7 @@ function brokenRule(command) {
 
 function commandRefusal(command) {
   if (typeof command !== 'string') throw new Error('tdd-gate: the Bash call has no command')
-  return runsElsewhere(command) ? null : reasonOf(() => brokenRule(command))
+  return reasonOf(() => brokenRule(command))
 }
 
 const { command, file_path, notebook_path } = payload.tool_input

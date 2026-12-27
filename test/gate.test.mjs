@@ -286,6 +286,14 @@ test('no command may skip the git hook', () => {
   for (const command of skipping) assert.match(run(project, command), /without --no-verify/, command)
 })
 
+test('no command may skip the git hook from a folder outside the project either', () => {
+  const project = repository()
+  const worktree = join(folder(), 'feature')
+  git(project, 'worktree', 'add', '-q', worktree)
+  assert.match(run(project, `cd ${folder()} && git -C ${worktree} commit --no-verify -m x`), /without --no-verify/)
+  assert.equal(run(project, `cd ${folder()} && git -C ${worktree} commit -m x`), null)
+})
+
 test('a commit is refused where git does not run the check, and the gate registers it when it is missing', () => {
   const project = repository()
   const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
