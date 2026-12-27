@@ -62,7 +62,7 @@ const $ = {
       await world.beforeRun(argv)
       return new Promise((resolve) => {
         const done = (error, stdout, stderr) => resolve({ exitCode: error ? (error.code ?? 1) : 0, stdout, stderr })
-        execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env, maxBuffer: 2 ** 28 }, done)
+        execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env, maxBuffer: 2 ** 28 }, done).stdin.end(options.stdin ?? '')
       })
     },
   },
@@ -209,6 +209,101 @@ test('a refused write holds the commit back until it is undone', async () => {
   await bash('git checkout -q HEAD -- src/a.py')
   await quiet()
   assert.equal((await bash('git add -A && git commit -qm x')).status, 0)
+})
+
+/** Has the change of src/a.py to `return 99` refused. */
+async function refuseEdit() {
+  world.verdict = () => '{"kind":"violation","reason":"no failing test"}'
+  await edit('src/a.py', 'return 1', 'return 99')
+  await quiet()
+}
+const HELD = /undo or correct these refused writes[^]*no failing test/
+
+test('a refused text that is undone on the disk but still staged is in no commit', async () => {
+  await refuseEdit()
+  await bash('git add -A')
+  await edit('src/a.py', 'return 99', 'return 1')
+  await quiet()
+  assert.match((await bash('git commit -qm x')).stderr, HELD)
+  assert.equal((await bash('git add -A && git commit -qm x --allow-empty')).status, 0)
+})
+
+test('a refused text with a harmless change is in no commit, also when its file was moved', async () => {
+  await refuseEdit()
+  await edit('src/a.py', 'def a', 'import os\ndef a')
+  await quiet()
+  assert.equal(world.judged.length, 1)
+  await bash('mv src/a.py src/moved.py')
+  await quiet()
+  assert.match((await bash('git add -A && git commit -qm x')).stderr, HELD)
+})
+
+test('a write to a moved file with a refused text is judged from the text before the refusal', async () => {
+  await refuseEdit()
+  await bash('mv src/a.py src/moved.py')
+  await quiet()
+  world.prompts = []
+  await edit('src/moved.py', 'return 99', 'return 98')
+  await quiet()
+  assert.equal(world.prompts.length, 1)
+  assert.match(world.prompts[0], /return 1\n[^]*## Pending action[^]*return 98/)
+  assert.doesNotMatch(world.prompts[0], /return 99/)
+  world.verdict = () => '{"kind":"pass","reason":""}'
+  await edit('src/moved.py', 'return 98', 'return 97')
+  await quiet()
+  assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
+})
+
+test('a refused text stays refused through the stash, the end of a turn and git clean, in every worktree', async () => {
+  await refuseEdit()
+  await bash('git stash')
+  await quiet()
+  assert.equal(runHook('Stop', main, { session_id: 's1', cwd: main }, { env }).status, 0)
+  await bash('git clean -fdxq')
+  world.cwd = other
+  await bash('git stash pop')
+  await quiet()
+  assert.match((await bash('git commit -qam x')).stderr, HELD)
+})
+
+test('a text that passed on top of one that is refused only then is in no commit', async () => {
+  const give = []
+  const { complete } = $.model
+  $.model.complete = () => new Promise((resolve) => give.push((kind) => resolve({ isAnswered: true, text: `{"kind":"${kind}","reason":"no failing test"}` })))
+  try {
+    await edit('src/a.py', 'return 1', 'return 99')
+    await edit('src/a.py', 'return 99', 'return 98')
+    while (give.length < 2) await new Promise((resolve) => setTimeout(resolve, 5))
+    give[1]('pass')
+    while (readdirSync(join(main, '.tdd/pending')).length > 1) await new Promise((resolve) => setTimeout(resolve, 5))
+    give[0]('violation')
+    await quiet()
+  } finally {
+    $.model.complete = complete
+  }
+  await bash('mv src/a.py src/moved.py')
+  await quiet()
+  assert.match((await bash('git add -A && git commit -qm x')).stderr, HELD)
+})
+
+test('a refused text that was moved out of the checked folders may be committed', async () => {
+  await refuseEdit()
+  await bash('mkdir -p scripts && mv src/a.py scripts/a.py')
+  await quiet()
+  assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
+})
+
+test('a refused text that somebody committed all the same is refused no more', async () => {
+  await refuseEdit()
+  sh('git add -A && git commit -qnm x')
+  world.prompts = []
+  await edit('src/a.py', 'return 99', 'return 98')
+  await quiet()
+  assert.match(world.prompts[0], /return 99\n[^]*## Pending action[^]*return 98/)
+  await edit('src/a.py', 'return 98', 'return 99')
+  await bash('mv src/a.py src/moved.py')
+  await quiet()
+  assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
 })
 
 test('text rules hold for what goes on after the call', async () => {

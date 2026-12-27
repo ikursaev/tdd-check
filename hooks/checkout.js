@@ -11,7 +11,7 @@ function join(folder, relative) {
 }
 
 /** The git folder that all worktrees of a repository share, or null when `root` is not the top of a checkout. */
-async function repositoryOf($, root) {
+export async function repositoryOf($, root) {
   if (await $.fs.exists(`${root}/.git/HEAD`)) return `${root}/.git`
   if (!(await $.fs.exists(`${root}/.git`))) return null
   const [, shared] = /^gitdir: (.+)\/worktrees\/[^/]+$/.exec((await $.fs.read(`${root}/.git`)).trim()) ?? []

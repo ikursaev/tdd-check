@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { startSession } from './plugin.mjs'
 
 const OLD = 'A = 1\n'
-const REFUSED = /undo or correct these refused writes, then commit:\n- src\/a\.py: no failing test/
+const REFUSED = /undo or correct these refused writes, stage that with git add, then commit:\n- src\/a\.py: no failing test/
 const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
 const env = { ...process.env }
 for (const name of Object.keys(env)) if (/^(GIT_|PRE_COMMIT$)/.test(name)) delete env[name]
@@ -112,6 +112,15 @@ test('a write that nobody judges holds the commit back without a wait', () => {
   }
   put(project, { 'tdd.config.json': '{"judgeInBackground": false}' })
   assert.equal(commit(project), null)
+})
+
+test('a write without a verdict holds back its text under another name too', () => {
+  const project = repository()
+  put(project, { 'src/moved.py': 'A = 2\n' })
+  git(project, 'add', '-A')
+  const blob = git(project, 'hash-object', 'src/moved.py').stdout.trim()
+  put(project, { '.tdd/pending/w1.json': pending({ blob, failed: 'rate_limit' }) })
+  assert.match(commit(project), /no verdict yet[^]*- src\/a\.py: rate_limit/)
 })
 
 test('each worktree answers for its own writes', () => {

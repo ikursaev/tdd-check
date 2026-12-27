@@ -38,7 +38,7 @@ To update:
     /plugin marketplace update tdd-check
     /plugin update tdd-check@tdd-check
 
-To remove it, uninstall the plugin. The commit check then does nothing any more; `git config --remove-section hook.tdd-check` and the same for `tdd-check` take out its entries too.
+To remove it, uninstall the plugin. The commit check then does nothing any more; `git config --remove-section hook.tdd-check` and the same for `tdd-check` take out its entries too, and `.git/tdd-check/` can be deleted.
 
 **From 4.x**, which kept a copy in the project: remove `.claude/skills/tdd-check`, its four hooks in `.claude/settings.json`, its entry in `.pre-commit-config.yaml` or `.git/hooks/pre-commit`, and `tdd_record` in `conftest.py`, all in one commit. While a project starts the gate of its copy, the plugin's stands aside.
 
@@ -144,7 +144,7 @@ Tests of other runners, such as Playwright, aren't run and don't hold back a com
 ## Commits
 A git hook checks each commit, those from scripts included. It runs no tests.
 
-- **Verdicts:** no write of Claude's that the commit holds is refused or without a verdict. Applies to everyone who commits in the clone.
+- **Verdicts:** no write of Claude's that the commit holds is refused or without a verdict. Applies to everyone who commits in the clone. A refused text counts by its content: also under another name, in another worktree or out of the stash, until it passes. To keep one all the same, commit it with `--no-verify` in your own terminal; once it is in `HEAD`, it is refused no more.
 - **Tests:** its [runner](#test-runners) ran each test file in the commit that holds a test, with the content being committed. Whether the tests passed doesn't matter. Applies to the commands of Claude's sessions.
 
 In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
@@ -163,6 +163,8 @@ The gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook
 - `compare/`: git's fingerprints of the checked folders, renewed daily.
 - `written/`: when each file was last judged.
 - `usage/`: create it to log each model call's verdict and tokens. Logs may quote your code.
+
+`.git/tdd-check/refused/`, shared by all worktrees: each refused text, by git's hash of it, with the text before it and the reason.
 
 ## Develop
 `npm ci && npm test` (needs `claude` and `uv`). `npm run rules` regenerates `hooks/rules.js` from Probity (MIT, see `LICENSE`), a release linked in `package.json`.

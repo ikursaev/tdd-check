@@ -3,7 +3,8 @@
 // are pending, and a commit while a refusal stands (gate/verdicts.mjs).
 import { checkoutsOf } from './checkout.js'
 import { amendOutput, askModel, promptFor } from './judge.js'
-import { JUDGE_LIFE, changeRefusals, pendingPath, refusalsOf, save } from './records.js'
+import { JUDGE_LIFE, changeRefusals, heldBy, pendingPath, refusalsOf, save } from './records.js'
+import { blobOf, isCommitted, noteRefusedText, refusedText } from './refused-texts.js'
 
 /** Tells the agent that wrote the file. Nobody listens once it has ended: the records are what counts. */
 async function tell($, { agent }, text) {
@@ -21,7 +22,7 @@ async function textOf($, path) {
 }
 
 async function settle($, checkout, record, verdict) {
-  const { id, at, file, before, covered, agent, session } = record
+  const { id, at, file, before, blob, covered, agent, session } = record
   const { kind, reason } = verdict
   const pending = pendingPath(checkout, id)
   if (kind === 'unjudged') {
@@ -29,7 +30,13 @@ async function settle($, checkout, record, verdict) {
     return tell($, record, `your write to ${file} ran, but could not be judged: ${reason}. A commit will ask again.`)
   }
   const entry = kind === 'pass' ? null : { id, at, before, reason, agent, session }
-  await changeRefusals($, checkout, file, covered, entry)
+  const held = heldBy(await changeRefusals($, checkout, file, covered, entry))
+  await noteRefusedText($, checkout, blob ?? null, held)
+  if (entry !== null) {
+    // What was written on top of it meanwhile still has it.
+    const now = await textOf($, `${checkout}/${file}`)
+    if (now !== null && now !== held.before) await noteRefusedText($, checkout, await blobOf($, checkout, file, now), held)
+  }
   await discard($, pending)
   if (entry === null) return
   amendOutput(id, () => `TDD check refused this write: ${reason}`)
@@ -47,33 +54,39 @@ function judge($, checkout, record, ran) {
 
 /**
  * What the refusals that stand on a file mean for its next write: the write is judged from the last text without any
- * of them, and a pass settles them all.
+ * of them, and a pass settles them all. A refused text counts as well when it came there by a move or from the stash.
  */
 async function standing($, checkout, file, before) {
   const entries = await refusalsOf($, checkout, file)
-  const base = entries.length > 0 ? entries[0].before : before
   const covered = entries.map(({ id }) => id)
-  if (covered.length === 0 || base !== before) return { base, covered }
-  // Something else brought the file back: a shell command, or an editor.
+  const held = heldBy(entries) ?? (await refusedText($, checkout, file, before))
+  if (held === null) return { base: before, covered }
+  if (held.before !== before && !(await isCommitted($, checkout, file, before))) return { base: held.before, covered, reason: held.reason }
+  // Something else brought the file back, a shell command or an editor, or somebody committed it as it is.
   await changeRefusals($, checkout, file, covered, null)
-  return { base, covered: [] }
+  return { base: before, covered: [] }
 }
 
 /** Runs the write, and has it judged meanwhile where `needsModel(before, after)` says so. */
 export async function runAndJudge($, e, { checkout, settings }, { before, after }, needsModel, run) {
   const file = e.file_path.slice(checkout.length + 1)
-  const { base, covered } = await standing($, checkout, file, before)
+  const { base, covered, reason } = await standing($, checkout, file, before)
   const hasRun = async () => (await textOf($, e.file_path)) !== before
   if (after === (base ?? '') || !needsModel(base, after)) {
     const answer = await run()
     if (covered.length > 0 && (await hasRun())) await changeRefusals($, checkout, file, covered, null)
     return answer
   }
-  if (!needsModel(before, after)) return run()
+  if (!needsModel(before, after)) {
+    // Harmless in itself, but what was refused is still in the text.
+    const answer = await run()
+    if (await hasRun()) await noteRefusedText($, checkout, await blobOf($, checkout, file, after), { before: base, reason })
+    return answer
+  }
   const [agent, session, at] = [e.agentId ?? null, await $.session.id(), await $.clock.now()]
-  const prompt = await promptFor($, e, settings, base, after)
+  const [prompt, blob] = [await promptFor($, e, settings, base, after), await blobOf($, checkout, file, after)]
   const { model, effort } = settings
-  const record = { id: e.tool_use_id, at, file, before: base, covered, model, effort, prompt, agent, session }
+  const record = { id: e.tool_use_id, at, file, before: base, blob, covered, model, effort, prompt, agent, session }
   await save($, pendingPath(checkout, record.id), record)
   let ended
   judge($, checkout, record, new Promise((resolve) => (ended = resolve)))

@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConfigError, commandFor, isSkipped, runsPytest } from '../hooks/config.js'
+import { ConfigError, commandFor, isChecked, isSkipped, runsPytest } from '../hooks/config.js'
 import * as javascript from '../hooks/javascript.js'
 import { TEST_FILE as PYTHON_TEST } from '../hooks/python.js'
 import { unjudgedWrites } from './compared.mjs'
@@ -83,10 +83,10 @@ function untested(files, config) {
 async function problems() {
   const config = readConfig(top)
   const files = stagedFiles()
-  const texts = new Map(files.map(([path, blob]) => [path, () => textOf(blob)]))
   if (!config.judgeInBackground) return [untested(files, config)].filter((problem) => problem !== null)
   // In this order: it waits until the mod knows what the last commands wrote.
-  const held = heldBack(await verdictsOf(top, texts))
+  const checked = files.filter(([path]) => isChecked(path, config))
+  const held = heldBack(await verdictsOf(top, checked, textOf))
   return [untested(files, config), held, unjudgedWrites(top, files, config)].filter((problem) => problem !== null)
 }
 
