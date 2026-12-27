@@ -270,11 +270,14 @@ async function forgetAll($, places, id) {
   await Promise.all(places.map((checkout) => forget($, checkout, id)))
 }
 
-/** The state of the places before the command, or null when it can't be told: then the gate's text rules hold. */
-async function stateBefore($, id, settings, places, at, session) {
+/**
+ * Leaves a record in the places before the command, `start` with the state of each, and returns them. null when the
+ * state can't be told: then the gate's text rules hold.
+ */
+async function stateBefore($, id, settings, places, start) {
   try {
-    const states = await snapshot($, id, settings.folders, JSON.stringify({ at, session }).slice(0, -1), places)
-    for (const [checkout, state] of states) states.set(checkout, { at, session, ...state })
+    const states = await snapshot($, id, settings.folders, JSON.stringify(start).slice(0, -1), places)
+    for (const [checkout, state] of states) states.set(checkout, { ...start, ...state })
     return states
   } catch {
     await forgetAll($, places, id)
@@ -295,8 +298,7 @@ async function finish($, call, settings, states, answer) {
   }
   const ended = String(await $.clock.now())
   await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${call.id}.done`, ended).catch(() => {})))
-  const goesOn = leavesJobs(shellText(call.command))
-  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, checkout, { ...record, goesOn })))
+  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, checkout, record)))
   return told.flat()
 }
 
@@ -308,10 +310,10 @@ export async function runCompared($, e, settings, run) {
   const id = e.tool_use_id
   if (!/^[\w-]+$/.test(id ?? '')) return run()
   const places = placesIn(e.command, await $.session.cwd(), await checkoutsOf($))
-  const [at, session] = [await $.clock.now(), await $.session.id()]
+  const [at, session, goesOn] = [await $.clock.now(), await $.session.id(), leavesJobs(shellText(e.command))]
   live.add(id)
   try {
-    const states = await stateBefore($, id, settings, places, at, session)
+    const states = await stateBefore($, id, settings, places, { at, session, goesOn })
     if (states === null) return await run()
     const call = { id, agentId: e.agentId, at, command: e.command }
     let answer

@@ -494,6 +494,19 @@ test('a commit has judged what a job wrote after its command had ended', async (
   assert.deepEqual(world.judged, ['src/a.py'])
 })
 
+test('a job is still followed when the comparison after its command failed', async () => {
+  let snapshots = 0
+  world.beforeRun = async (argv) => {
+    if (argv[2]?.includes('write-tree')) assert.notEqual((snapshots += 1), 2, 'broken')
+  }
+  await bash('sleep 0.1 > /dev/null 2>&1 &')
+  assert.match(world.told.join(), /could not be told/)
+  await bash('git commit -qm x --allow-empty')
+  put('src/a.py', 'x = 1\n')
+  await bash('git commit -qam x')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
 test('the user can commit their own changes while a job of Claude goes on', async () => {
   await bash('sleep 0.1 > /dev/null 2>&1 &')
   put('src/b.py', 'mine = 1\n')
