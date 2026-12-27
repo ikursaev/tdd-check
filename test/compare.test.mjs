@@ -19,6 +19,8 @@ for (const name of Object.keys(env)) if (/^(GIT_(?!EDITOR)|PRE_COMMIT$|NODE_|TDD
 for (const who of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${who}_NAME`]: 't', [`GIT_${who}_EMAIL`]: 't@example.invalid' })
 
 const sh = (command, cwd = main, more = {}) => spawnSync('bash', ['-c', command], { cwd, env: { ...env, ...more }, encoding: 'utf8' })
+// macOS has a sed that wants an ending for the copy it leaves, here none.
+const SED = sh('sed --version', scratch).status === 0 ? 'sed -i' : "sed -i ''"
 const put = (name, text, root = main) => {
   mkdirSync(dirname(join(root, name)), { recursive: true })
   writeFileSync(join(root, name), text)
@@ -142,7 +144,7 @@ function judges(cases) {
 }
 
 const onMain = () => sh("echo 'z = 1' > src/z.py; git add -A; git commit -qnm main")
-const conflict = () => sh('sed -i s/1/9/ src/a.py; git commit -qnam m')
+const conflict = () => sh(`${SED} s/1/9/ src/a.py; git commit -qnam m`)
 
 judges({
   'arguments and inline code that only name checked files': ['node -e "process.argv.length" webapp/src/x.ts src/a.py', []],
@@ -154,7 +156,7 @@ judges({
 })
 
 judges({
-  'a redirect, sed and inline Python': [`echo "x = 1" > src/new.py; sed -i s/2/3/ src/b.py; ${python("open('src/a.py','a').write('x = 1\\n')")}`, ['src/a.py', 'src/b.py', 'src/new.py']],
+  'a redirect, sed and inline Python': [`echo "x = 1" > src/new.py; ${SED} s/2/3/ src/b.py; ${python("open('src/a.py','a').write('x = 1\\n')")}`, ['src/a.py', 'src/b.py', 'src/new.py']],
   'a script that names no folder': ['python3 build/x/w.py', ['src/a.py'], () => put('build/x/w.py', "import os\nopen(os.path.join('sr' + 'c', 'a.py'), 'a').write('x = 1\\n')\n")],
   'a patch': ['git apply build/x/p.diff', ['src/a.py'], () => put('build/x/p.diff', '--- a/src/a.py\n+++ b/src/a.py\n@@ -1,2 +1,2 @@\n def a():\n-    return 1\n+    return 7\n')],
   'a file from another commit': ['git checkout sidetip -- src/a.py', ['src/a.py']],
@@ -177,7 +179,7 @@ judges({
   'a cherry-pick and a reset': ['git cherry-pick sidetip && git reset -q --hard base', [], onMain],
   'a stash that comes back, packed and with a new file': ['git stash pop -q', [], () => sh("echo 'x = 1' >> src/a.py; echo 'n = 1' > src/n.py; git stash -qu; git pack-refs --all")],
   'a stash and its return in one': ['git stash -q && ls && git stash pop -q', [], () => sh("echo 'x = 1' >> src/a.py")],
-  'an import taken out': ["sed -i '/^import/d' src/a.py", [], () => put('src/a.py', 'import os\n\n\ndef a():\n    return 1\n')],
+  'an import taken out': [`${SED} '/^import/d' src/a.py`, [], () => put('src/a.py', 'import os\n\n\ndef a():\n    return 1\n')],
 })
 
 test('a command answers once its changes are found and its new tests have run, and says how they ended', async () => {
@@ -422,7 +424,7 @@ test('new tests are run after the command that wrote them, and the next change w
   configure({ newTests: { command: 'sleep 0.3; tail -n 1 src/a.py #' } })
   const add = "printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py"
   await bash(add)
-  await bash('sed -i s/1/8/ src/a.py')
+  await bash(`${SED} s/1/8/ src/a.py`)
   assert.match(world.told.join(), /ran test_new \(exit 0\):\nreturn 1$/)
   await quiet()
   world.told = []
@@ -489,7 +491,7 @@ test('more files than are judged for one command hold back their commit until mo
 
 test('changes that need no model do not count, pictures are not judged, and a long text is refused', async () => {
   for (let i = 0; i < 12; i += 1) put(`src/n${i}.py`, 'import os\n\nX = 1\n')
-  await bash(`sed -i '/^import/d' src/n*.py; printf 'a\\0b' > tests/picture.png`)
+  await bash(`${SED} '/^import/d' src/n*.py; printf 'a\\0b' > tests/picture.png`)
   await quiet()
   assert.deepEqual([world.judged, world.told, running()], [[], [], []])
   await bash(`head -c 200001 /dev/zero | tr '\\0' x > tests/long.json`)
