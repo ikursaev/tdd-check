@@ -1,30 +1,20 @@
 // The git hook and the verdicts on Claude's writes: real commits in real repositories, with the records the mod leaves.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { startSession } from './plugin.mjs'
+import { GIT, cleanEnv, put, startSession, temporary } from './plugin.mjs'
 
 const OLD = 'A = 1\n'
 const REFUSED = /undo or correct these refused writes, stage that with git add, then commit:\n- src\/a\.py: no failing test/
-const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
-const env = { ...process.env }
-for (const name of Object.keys(env)) if (/^(GIT_|PRE_COMMIT$)/.test(name)) delete env[name]
+const env = cleanEnv()
 
 const git = (cwd, ...args) => spawnSync('git', [...GIT, ...args], { cwd, env, encoding: 'utf8' })
 
-function put(project, files) {
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(project, name)), { recursive: true })
-    writeFileSync(join(project, name), text)
-  }
-}
-
 /** A project with the git hook set up and src/a.py committed as OLD. */
 function repository() {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-verdicts-')))
+  const project = temporary('tdd-verdicts-')
   git(project, 'init', '-q', '-b', 'main')
   put(project, { 'tdd.config.json': '{}' })
   startSession(project, env)

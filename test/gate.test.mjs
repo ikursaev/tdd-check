@@ -1,15 +1,13 @@
 // The gate, run as the plugin's hooks run it.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { runHook } from './plugin.mjs'
+import { GIT, put, runHook, temporary, withOldGit } from './plugin.mjs'
 
-const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'tdd-gate-')))
-const git = (cwd, ...args) =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, stdio: 'ignore' })
+const folder = () => temporary('tdd-gate-')
+const git = (cwd, ...args) => execFileSync('git', [...GIT, ...args], { cwd, stdio: 'ignore' })
 
 function repository() {
   const project = folder()
@@ -18,15 +16,22 @@ function repository() {
   return project
 }
 
-/** The gate's reason for refusing the call, or null. */
-function refusal(project, tool, tool_input, more = {}) {
+/** What the gate says of a call, as [decision, reason], both null when it says nothing. */
+function answer(project, tool, tool_input, more = {}) {
   const payload = { tool_name: tool, tool_input, cwd: project, tool_use_id: 'toolu_1', ...more }
   const { status, stdout, stderr } = runHook('PreToolUse', project, payload, { tool })
   assert.equal(status, 0, stderr)
-  if (stdout === '') return null
-  const decision = JSON.parse(stdout).hookSpecificOutput
-  assert.equal(decision.permissionDecision, 'deny')
-  return decision.permissionDecisionReason
+  if (stdout === '') return [null, null]
+  const { permissionDecision, permissionDecisionReason } = JSON.parse(stdout).hookSpecificOutput
+  return [permissionDecision, permissionDecisionReason]
+}
+const decision = (...call) => answer(...call)[0]
+
+/** The gate's reason for refusing the call, or null. */
+function refusal(...call) {
+  const [what, reason] = answer(...call)
+  assert.notEqual(what, 'ask')
+  return reason
 }
 
 const write = (project, file_path, more) => refusal(project, 'Write', { file_path, content: 'x' }, more)
@@ -270,7 +275,7 @@ test('Node starts for a command only when the mod does not compare all that it m
     const payload = { session_id: 's1', cwd, tool_name: 'Bash', tool_input: { command }, tool_use_id: 'toolu_1' }
     return runHook('PreToolUse', project, payload, { tool: 'Bash', env: { ...process.env, PATH: `${join(project, 'bin')}:${process.env.PATH}` } }).status !== 0
   }
-  const record = (covers) => put(join(project, '.tdd/running/toolu_1.json'), { covers })
+  const record = (covers) => put(project, { '.tdd/running/toolu_1.json': JSON.stringify({ covers }) })
   assert.equal(starts('ls'), true)
   record(false)
   assert.equal(starts('ls'), true)
@@ -329,14 +334,6 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
   assert.equal(write(project, join(project, 'tdd.config.json')), null)
   assert.equal(write(project, join(folder(), 'a.md')), null)
 })
-
-/** What the gate says of a call: 'ask', 'deny' or null. */
-function decision(project, tool, tool_input, cwd = project) {
-  const payload = { tool_name: tool, tool_input, cwd, tool_use_id: 'toolu_1' }
-  const { status, stdout, stderr } = runHook('PreToolUse', project, payload, { tool })
-  assert.equal(status, 0, stderr)
-  return stdout === '' ? null : JSON.parse(stdout).hookSpecificOutput.permissionDecision
-}
 
 test('the user is asked before a write to tdd.config.json, unless the settings are wrong', () => {
   const project = repository()
@@ -441,11 +438,8 @@ test('no command may skip the git hook from a folder outside the project either'
 
 test('a commit is refused where git does not run the check, and the gate registers it when it is missing', () => {
   const project = repository()
-  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
-  mkdirSync(join(project, 'bin'))
-  writeFileSync(join(project, 'bin/git'), `#!/bin/bash\n[[ " $* " != *" hook list "* ]] || exit 129\nexec ${real} "$@"\n`, { mode: 0o755 })
   const call = { tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: project }
-  const env = { ...process.env, PATH: `${project}/bin:${process.env.PATH}` }
+  const env = { ...process.env, PATH: withOldGit(project) }
   assert.match(runHook('PreToolUse', project, call, { tool: 'Bash', env }).stdout, /needs git 2\.54 or newer, and this is git version/)
   assert.equal(run(folder(), 'git commit -m x'), null)
   git(project, 'config', '--remove-section', 'hook.tdd-check')
@@ -457,7 +451,7 @@ test('the gate stands aside where the project starts one of its own', () => {
   const project = repository()
   const path = join(project, 'src/a.py')
   leaveMarker(project, path)
-  put(join(project, '.claude/settings.json'), { hooks: { PreToolUse: ['bash .claude/skills/tdd-check/gate/tdd-gate.sh'] } })
+  put(project, { '.claude/settings.json': '{"hooks": {"PreToolUse": ["bash .claude/skills/tdd-check/gate/tdd-gate.sh"]}}' })
   for (let i = 0; i < 2; i += 1) assert.equal(write(project, path), null)
   assert.equal(existsSync(join(project, '.tdd/passed/toolu_1')), true)
   assert.equal(run(project, 'echo x > src/a.py'), null)
@@ -493,18 +487,13 @@ test('text that only names a commit or its options is no commit', () => {
   }
 })
 
-const put = (path, data) => {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, typeof data === 'string' ? data : JSON.stringify(data))
-}
-
 /** A project with one refused or pending write of src/a.py. */
 function withRecord(kind, more = {}) {
   const project = repository()
-  put(join(project, 'src/a.py'), 'A = 2\n')
+  put(project, { 'src/a.py': 'A = 2\n' })
   const record = { id: 'w1', at: Date.now(), before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1', ...more }
-  if (kind === 'refused') put(join(project, '.tdd/refused/src/a.py.json'), { entries: [record] })
-  else put(join(project, '.tdd/pending/w1.json'), { ...record, file: 'src/a.py' })
+  if (kind === 'refused') put(project, { '.tdd/refused/src/a.py.json': JSON.stringify({ entries: [record] }) })
+  else put(project, { '.tdd/pending/w1.json': JSON.stringify({ ...record, file: 'src/a.py' }) })
   return project
 }
 
@@ -527,9 +516,9 @@ test('the end of a turn tells an agent once of its own refused writes', () => {
 
 test('a refused write is over once it is undone, committed by somebody or no longer judged in the background', () => {
   const undone = withRecord('refused')
-  put(join(undone, 'src/a.py'), 'A = 1\n')
+  put(undone, { 'src/a.py': 'A = 1\n' })
   assert.deepEqual(stop(undone), [0, ''])
-  put(join(undone, 'src/a.py'), 'A = 2\n')
+  put(undone, { 'src/a.py': 'A = 2\n' })
   assert.deepEqual(stop(undone), [0, ''])
   const project = withRecord('refused')
   configure(project, { judgeInBackground: false })
@@ -546,8 +535,8 @@ test('the end of a turn goes by the settings of the checkout that holds the refu
   const worktree = join(project, 'build/wt/a')
   git(project, 'worktree', 'add', '-q', worktree)
   configure(worktree, {})
-  put(join(worktree, 'src/b.py'), 'B = 2\n')
-  put(join(worktree, '.tdd/refused/src/b.py.json'), { entries: [{ id: 'w2', before: null, reason: 'no test', agent: null, session: 's1' }] })
+  const entry = { id: 'w2', before: null, reason: 'no test', agent: null, session: 's1' }
+  put(worktree, { 'src/b.py': 'B = 2\n', '.tdd/refused/src/b.py.json': JSON.stringify({ entries: [entry] }) })
   const [status, stderr] = stop(project)
   assert.equal(status, 2)
   assert.match(stderr, /\n- src\/b\.py: no test\n$/)
@@ -572,7 +561,8 @@ test('the end of a turn tells of refused writes also when a file has taken the p
 
 test('the end of a turn waits for a verdict', () => {
   const project = withRecord('pending')
-  put(join(project, 'r.json'), { entries: [{ id: 'w1', before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1' }] })
+  const entry = { id: 'w1', before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1' }
+  put(project, { 'r.json': JSON.stringify({ entries: [entry] }) })
   spawn('bash', ['-c', 'sleep 0.6; mkdir -p .tdd/refused/src; mv r.json .tdd/refused/src/a.py.json; rm .tdd/pending/w1.json'], { cwd: project, stdio: 'ignore' })
   assert.equal(stop(project)[0], 2)
 })

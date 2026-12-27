@@ -2,29 +2,25 @@
 // code. Only the session and the model are replaced. The model passes everything, unless told otherwise.
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { register } from '../hooks/register.js'
-import { PLUGIN, runHook, startSession } from './plugin.mjs'
+import * as plugin from './plugin.mjs'
+import { cleanEnv, PLUGIN, runHook, startSession, temporary } from './plugin.mjs'
 
-const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-compare-')))
+const scratch = temporary('tdd-compare-')
 const main = join(scratch, 'main')
 const [w, other] = [join(main, 'build/wt/w'), join(main, 'build/wt/other')]
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
-const env = { ...process.env, CLAUDE_PROJECT_DIR: main, CLAUDE_CODE_SESSION_ID: 's1', GIT_EDITOR: 'true' }
-for (const name of Object.keys(env)) if (/^(GIT_(?!EDITOR)|PRE_COMMIT$|NODE_|TDD_)/.test(name)) delete env[name]
+const env = { ...cleanEnv(), CLAUDE_PROJECT_DIR: main, CLAUDE_CODE_SESSION_ID: 's1', GIT_EDITOR: 'true' }
 for (const who of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${who}_NAME`]: 't', [`GIT_${who}_EMAIL`]: 't@example.invalid' })
 
 const sh = (command, cwd = main, more = {}) => spawnSync('bash', ['-c', command], { cwd, env: { ...env, ...more }, encoding: 'utf8' })
 // macOS has a sed that wants an ending for the copy it leaves, here none.
 const SED = sh('sed --version', scratch).status === 0 ? 'sed -i' : "sed -i ''"
-const put = (name, text, root = main) => {
-  mkdirSync(dirname(join(root, name)), { recursive: true })
-  writeFileSync(join(root, name), text)
-}
+const put = (name, text, root = main) => plugin.put(root, { [name]: text })
 const configure = (more = {}) => put('tdd.config.json', JSON.stringify(more))
 
 mkdirSync(main)
@@ -89,6 +85,10 @@ const $ = {
   },
 }
 const handlerOf = (tool) => handlers.find(([tools]) => tools.includes(tool))?.[1] ?? (async ($, e, next) => next(e))
+
+async function until(holds) {
+  while (!holds()) await new Promise((resolve) => setTimeout(resolve, 5))
+}
 
 /** Waits for what the mod does in the background. */
 async function quiet() {
@@ -193,7 +193,7 @@ test('a command answers once its changes are found and its new tests have run, a
 test('a write of another agent does not wait for the tests of a command', { timeout: 10_000 }, async () => {
   configure({ newTests: { command: 'until [ -e build/x/go ]; do sleep 0.02; done; echo ran #' } })
   const command = bash("printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py")
-  while (world.judged.length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => world.judged.length > 0)
   await edit('src/b.py', 'return 2', 'return 8')
   put('build/x/go', '')
   assert.equal((await command).context.length, 1)
@@ -275,9 +275,9 @@ test('a text that passed on top of one that is refused only then is in no commit
   try {
     await edit('src/a.py', 'return 1', 'return 99')
     await edit('src/a.py', 'return 99', 'return 98')
-    while (give.length < 2) await new Promise((resolve) => setTimeout(resolve, 5))
+    await until(() => give.length === 2)
     give[1]('pass')
-    while (readdirSync(join(main, '.tdd/pending')).length > 1) await new Promise((resolve) => setTimeout(resolve, 5))
+    await until(() => readdirSync(join(main, '.tdd/pending')).length === 1)
     give[0]('violation')
     await quiet()
   } finally {
@@ -475,7 +475,7 @@ test('an Edit meanwhile is judged once', async () => {
 test('of two commands at once, the last text of a file is judged, whichever ends first', async () => {
   mkdirSync(join(main, 'build/x'), { recursive: true })
   const short = bash('until grep -q "x = 1" src/a.py; do sleep 0.02; done')
-  while (!running().some((name) => name.endsWith('.json'))) await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => running().some((name) => name.endsWith('.json')))
   const long = bash('echo "x = 1" >> src/a.py; until [ -e build/x/go ]; do sleep 0.02; done; echo "x = 2" >> src/a.py; echo "y = 1" > src/new.py')
   await short
   await quiet()
@@ -574,11 +574,16 @@ test('when the state before cannot be told, the text rules hold', async () => {
   assert.deepEqual(running(), [])
 })
 
-test('when the changes cannot be told, their commit waits until a git commit of Claude has them judged', async () => {
+/** Has the next command's changes not be told: its second snapshot fails. */
+function breakComparison() {
   let snapshots = 0
   world.beforeRun = async (argv) => {
     if (argv[2]?.includes('write-tree')) assert.notEqual((snapshots += 1), 2, 'broken')
   }
+}
+
+test('when the changes cannot be told, their commit waits until a git commit of Claude has them judged', async () => {
+  breakComparison()
   await bash('echo "x = 1" >> src/a.py')
   await quiet()
   assert.match(world.told.join(), /could not be told/)
@@ -608,16 +613,13 @@ test('a commit has judged what a job wrote after its command had ended', async (
   put('build/x/job.sh', 'until [ -e build/x/go ]; do sleep 0.02; done; for f in a; do echo "x = 1" >> "sr"c/$f.py; done; touch build/x/end\n')
   await bash('sh build/x/job.sh > /dev/null 2>&1 &')
   put('build/x/go', '')
-  while (!existsSync(join(main, 'build/x/end'))) await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(() => existsSync(join(main, 'build/x/end')))
   assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
   assert.deepEqual(world.judged, ['src/a.py'])
 })
 
 test('a job is still followed when the comparison after its command failed', async () => {
-  let snapshots = 0
-  world.beforeRun = async (argv) => {
-    if (argv[2]?.includes('write-tree')) assert.notEqual((snapshots += 1), 2, 'broken')
-  }
+  breakComparison()
   await bash('sleep 0.1 > /dev/null 2>&1 &')
   assert.match(world.told.join(), /could not be told/)
   await bash('git commit -qm x --allow-empty')

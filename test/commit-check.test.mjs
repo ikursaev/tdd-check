@@ -1,17 +1,14 @@
 // The git hook in real repositories: registered by a session's start, with real commits and records of real test runs.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { PLUGIN, startSession } from './plugin.mjs'
+import { GIT, PLUGIN, cleanEnv, put, startSession, temporary, withOldGit } from './plugin.mjs'
 
 const PASSING = 'def test_a():\n    assert True\n'
 const FAILING = 'def test_a():\n    assert False\n'
-const GIT = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
-const outside = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }
-for (const name of Object.keys(outside)) if (/^(GIT_|PRE_COMMIT$|PYTEST_|PYTHONPATH$|TDD_|NODE_)/.test(name)) delete outside[name]
+const outside = { ...cleanEnv(), PYTHONDONTWRITEBYTECODE: '1' }
 // Of a session's commands, once a project has started one.
 let env = outside
 
@@ -19,15 +16,8 @@ const git = (cwd, ...args) => spawnSync('git', [...GIT, ...args], { cwd, env, en
 const PYTEST = ['run', '-q', '--no-project', '--with', 'pytest', '--with', 'pytest-xdist', 'pytest', '-q']
 const pytest = (cwd, ...args) => spawnSync('uv', [...PYTEST, ...args], { cwd, env, encoding: 'utf8' })
 
-function put(project, files) {
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(project, name)), { recursive: true })
-    writeFileSync(join(project, name), text)
-  }
-}
-
 /** A project with the git hook set up and everything committed. */
-function repository(project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))) {
+function repository(project = temporary('tdd-commit-')) {
   mkdirSync(project, { recursive: true })
   git(project, 'init', '-q', '-b', 'main')
   put(project, { 'tdd.config.json': '{}' })
@@ -122,7 +112,7 @@ test('a test file that changes during its run is not recorded', () => {
 })
 
 test('a run is recorded in the checkout of the test file, whatever root pytest picks', () => {
-  const outer = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-outer-')))
+  const outer = temporary('tdd-outer-')
   put(outer, { 'pytest.ini': '[pytest]\n' })
   const project = repository(join(outer, 'inner'))
   put(project, { 'tests/test_a.py': FAILING })
@@ -177,7 +167,7 @@ test('a commit that no session of Claude makes needs no run, and none does witho
 })
 
 test('the hooks and files of the project stay as they are', () => {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), "tdd-it's-")))
+  const project = temporary("tdd-it's-")
   git(project, 'init', '-q')
   put(project, { 'tdd.config.json': '{}', 'src/a.py': 'A = 1\n' })
   writeFileSync(join(project, '.git/hooks/pre-commit'), '#!/bin/sh\ntouch .git/own-hook-ran\n', { mode: 0o755 })
@@ -191,7 +181,7 @@ test('the hooks and files of the project stay as they are', () => {
 })
 
 test('nothing is set up outside git or beside a gate of the project, and runs are recorded whatever the settings are', () => {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))
+  const project = temporary('tdd-commit-')
   const recorded = () => startSession(project, outside).env.TDD_CHECK_RECORDS
   const registered = () => git(project, 'config', 'hook.tdd-check.command').stdout !== ''
   assert.equal(recorded(), undefined)
@@ -208,7 +198,7 @@ test('nothing is set up outside git or beside a gate of the project, and runs ar
 test('the newest of several copies of the plugin is registered', () => {
   const project = repository()
   const copy = (version) => {
-    const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-plugin-')))
+    const plugin = temporary('tdd-plugin-')
     for (const name of ['gate', 'hooks', 'record', 'package.json']) cpSync(join(PLUGIN, name), join(plugin, name), { recursive: true })
     put(plugin, { '.claude-plugin/plugin.json': JSON.stringify({ version }) })
     return plugin
@@ -226,11 +216,10 @@ test('the newest of several copies of the plugin is registered', () => {
 })
 
 test('a git without such hooks is told to the user', () => {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-commit-')))
+  const project = temporary('tdd-commit-')
   git(project, 'init', '-q')
-  put(project, { 'tdd.config.json': '{}', 'bin/git': `#!/bin/bash\n[[ " $* " != *" hook list "* ]] || exit 129\nexec ${spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()} "$@"\n` })
-  spawnSync('chmod', ['+x', join(project, 'bin/git')])
-  const { env: got, said } = startSession(project, { ...outside, PATH: `${join(project, 'bin')}:${outside.PATH}` })
+  put(project, { 'tdd.config.json': '{}' })
+  const { env: got, said } = startSession(project, { ...outside, PATH: withOldGit(project) })
   assert.match(JSON.parse(said).systemMessage, /needs git 2\.54 or newer, and this is git version .* commits are refused/)
   assert.equal(got.TDD_CHECK_RECORDS, undefined)
 })
@@ -252,7 +241,7 @@ const RUNNERS = {
 
 /** A project with JavaScript tests, whose session records their runs. */
 function jsRepository(runner, more = {}) {
-  const project = realpathSync(mkdtempSync(join(tmpdir(), "tdd js'-")))
+  const project = temporary("tdd js'-")
   git(project, 'init', '-q', '-b', 'main')
   const type = runner === 'jest' ? {} : { type: 'module' }
   put(project, { 'package.json': JSON.stringify({ ...type, devDependencies: { [runner]: '*' } }), '.gitignore': 'node_modules\n', ...more })
@@ -334,7 +323,7 @@ test('node loads the recorder only in a project with a package.json, beside othe
   put(project, { 'tdd.config.json': '{"newTests": {"jsCommand": "npm test --"}}' })
   assert.equal(start().TDD_CHECK_JS_RECORDS, '1')
   put(project, { 'tdd.config.json': '{}' })
-  const plugin = realpathSync(mkdtempSync(join(tmpdir(), 'tdd-plugin-')))
+  const plugin = temporary('tdd-plugin-')
   for (const name of ['gate', 'hooks', 'package.json', '.claude-plugin']) cpSync(join(PLUGIN, name), join(plugin, name), { recursive: true })
   assert.deepEqual([start(plugin).NODE_OPTIONS, start(plugin).TDD_CHECK_JS_RECORDS], ['--no-warnings', undefined])
 })
