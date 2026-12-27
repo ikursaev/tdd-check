@@ -28,6 +28,12 @@ const DAY = 24 * 60 * 60 * 1000
 
 const payload = JSON.parse(readFileSync(0, 'utf8'))
 const project = process.env.CLAUDE_PROJECT_DIR || payload.cwd
+const cwd = payload.cwd ?? project
+// The check before Node (tdd-gate.sh) found that the command names tdd.config.json and can break no rule.
+const onlySettings = process.argv[2] === 'settings'
+
+const decision = (permissionDecision, reason) => ({ permissionDecision, permissionDecisionReason: `TDD check: ${reason}` })
+const denied = (reason) => decision('deny', reason)
 
 /** Removes markers whose write something else stopped after the mod passed it. */
 function dropOldMarkers(folder) {
@@ -39,25 +45,45 @@ function dropOldMarkers(folder) {
   }
 }
 
-/** Whether the file holds the settings of the checkout. Some file systems ignore case. */
-const isSettings = (file, checkout) => relative(checkout, file).toLowerCase() === CONFIG
+/** Whether the mod passed this write of the file. Uses up its marker. */
+function takeMarker(checkout, path) {
+  const id = payload.tool_use_id
+  if (!/^[\w-]+$/.test(id ?? '')) return false
+  const marker = join(checkout, '.tdd/passed', id)
+  if (textOf(marker) !== `${path}\n`) return false
+  rmSync(marker)
+  dropOldMarkers(dirname(marker))
+  return true
+}
 
-async function writeRefusal(path) {
+/** The user's say on a change of the settings of these checkouts, or null: wrong ones may be corrected without it. */
+async function askFor(changed, checkouts) {
+  for (const checkout of changed) {
+    try {
+      await readConfig(checkout, checkouts)
+      return decision('ask', SETTINGS)
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error
+    }
+  }
+  return null
+}
+
+async function onWrite(path) {
   const file = realPath(path)
   const checkouts = checkoutsOf(project)
   const checkout = holderOf(file, checkouts)
-  if (checkout === undefined || isSettings(file, checkout)) return null
+  if (checkout === undefined) return null
+  const name = relative(checkout, file).replaceAll('\\', '/')
+  // Some file systems ignore case.
+  if (name.toLowerCase() === CONFIG) return askFor([checkout], checkouts)
   const config = await readConfig(checkout, checkouts)
-  if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), config)) return null
-  const id = payload.tool_use_id
-  if (payload.tool_name === 'NotebookEdit' && !config.judgeInBackground) return NOTEBOOK
-  if (payload.tool_name === 'NotebookEdit' && isCompared(checkout, id)) return null
-  if (!/^[A-Za-z0-9_-]+$/.test(id ?? '')) return NOT_LOADED
-  const marker = join(checkout, '.tdd/passed', id)
-  if (textOf(marker) !== `${path}\n`) return NOT_LOADED
-  rmSync(marker)
-  dropOldMarkers(dirname(marker))
-  return null
+  if (!isChecked(name, config)) return null
+  if (payload.tool_name === 'NotebookEdit') {
+    if (!config.judgeInBackground) return denied(NOTEBOOK)
+    if (isCompared(checkout, payload.tool_use_id)) return null
+  }
+  return takeMarker(checkout, path) ? null : denied(NOT_LOADED)
 }
 
 /** The folder of a literal `cd /absolute/path &&` that opens the command. Anything less plain gives undefined. */
@@ -67,30 +93,12 @@ function leadingFolder(command) {
   return folder?.split('/').includes('..') ? undefined : folder
 }
 
-/** Whether the command runs outside every checkout and names none. */
-function runsElsewhere(command, checkouts) {
+/** The checkouts whose settings a command is held to: none when it runs outside every checkout and names none. */
+function placesOf(command, checkouts) {
   const folder = leadingFolder(command)
-  return folder !== undefined && placesIn(command, realPath(folder), checkouts).length === 0
-}
-
-/** The reason of a check that refuses the call, null when it passes. A wrong config refuses it too. */
-async function reasonOf(check) {
-  try {
-    return await check()
-  } catch (error) {
-    if (error instanceof ConfigError) return error.message
-    throw error
-  }
-}
-
-/** Whether the settings of the checkout can be used. Wrong ones may be corrected without the user. */
-const hasSettings = async (checkout, checkouts) => (await reasonOf(async () => void (await readConfig(checkout, checkouts)))) === undefined
-
-async function writesSettings(path) {
-  const file = realPath(path)
-  const checkouts = checkoutsOf(project)
-  const checkout = holderOf(file, checkouts)
-  return checkout !== undefined && isSettings(file, checkout) && (await hasSettings(checkout, checkouts))
+  if (folder !== undefined && placesIn(command, realPath(folder), checkouts).length === 0) return []
+  const named = placesIn(command, realPath(cwd), checkouts)
+  return named.length > 0 ? named : [project]
 }
 
 /**
@@ -104,22 +112,9 @@ const isCovered = (command, config, checkout) =>
   !payload.tool_input.run_in_background &&
   !leavesJobs(shellText(command))
 
-/** The checkouts whose settings a command is held to: none when it runs elsewhere. */
-function placesOf(command, checkouts) {
-  if (runsElsewhere(command, checkouts)) return []
-  const named = placesIn(command, realPath(payload.cwd ?? project), checkouts)
-  return named.length > 0 ? named : [project]
-}
-
-async function commandWritesSettings(command) {
-  if (!WRITES_SETTINGS.test(command)) return false
-  const checkouts = checkoutsOf(project)
-  return (await Promise.all(placesOf(command, checkouts).map((checkout) => hasSettings(checkout, checkouts)))).includes(true)
-}
-
-async function brokenRule(command) {
-  const checkouts = checkoutsOf(project)
-  for (const checkout of placesOf(command, checkouts)) {
+/** The reason of the first rule that the command breaks, or null. */
+async function brokenRule(command, places, checkouts) {
+  for (const checkout of places) {
     const config = await readConfig(checkout, checkouts)
     const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
     if (broken !== undefined && !isCovered(command, config, checkout)) return broken.reason
@@ -127,31 +122,27 @@ async function brokenRule(command) {
   return commitRefusal(command, project)
 }
 
-function commandRefusal(command) {
+async function onCommand({ command, ws }) {
   // A Monitor may listen to a socket instead.
-  if (command === undefined && payload.tool_input.ws !== undefined) return null
-  if (typeof command !== 'string') throw new Error('tdd-gate: the Bash call has no command')
-  return reasonOf(() => brokenRule(command))
+  if (command === undefined && ws !== undefined) return null
+  if (typeof command !== 'string') throw new Error('tdd-gate: the call has no command')
+  const checkouts = checkoutsOf(project)
+  const places = placesOf(command, checkouts)
+  const reason = onlySettings ? null : await brokenRule(command, places, checkouts)
+  if (reason !== null) return denied(reason)
+  return WRITES_SETTINGS.test(command) ? askFor(places, checkouts) : null
 }
 
-const { command, file_path, notebook_path } = payload.tool_input
-// The check before Node (tdd-gate.sh) found that the command names tdd.config.json and can break no rule.
-const onlySettings = process.argv[2] === 'settings'
-
-const path = ['Bash', 'Monitor'].includes(payload.tool_name) ? null : resolve(payload.cwd ?? project, file_path ?? notebook_path)
-
-function refusalOf() {
-  if (path === null) return onlySettings ? null : commandRefusal(command)
-  return hasOwnGate(project) ? null : reasonOf(() => writeRefusal(path))
+/** What to tell Claude Code about the call, or null to let it run. Wrong settings refuse it. */
+async function decide({ tool_name, tool_input }) {
+  try {
+    if (['Bash', 'Monitor'].includes(tool_name)) return await onCommand(tool_input)
+    return hasOwnGate(project) ? null : await onWrite(resolve(cwd, tool_input.file_path ?? tool_input.notebook_path))
+  } catch (error) {
+    if (error instanceof ConfigError) return denied(error.message)
+    throw error
+  }
 }
 
-const asksUser = () => (path === null ? commandWritesSettings(command) : !hasOwnGate(project) && writesSettings(path))
-
-function decide(permissionDecision, reason) {
-  const decision = { permissionDecision, permissionDecisionReason: `TDD check: ${reason}` }
-  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }))
-}
-
-const reason = await refusalOf()
-if (reason !== null) decide('deny', reason)
-else if (await asksUser()) decide('ask', SETTINGS)
+const decided = await decide(payload)
+if (decided !== null) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decided } }))
