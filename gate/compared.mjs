@@ -8,7 +8,8 @@ import { isChecked } from '../hooks/config.js'
 // The mod takes far less to compare. After this its session has ended.
 const COMPARE_LIFE = 30_000
 
-const read = (path) => {
+/** The text of a file, or null without one. The mod may take a record away at any time. */
+export const textOf = (path) => {
   try {
     return readFileSync(path, 'utf8')
   } catch (error) {
@@ -22,10 +23,10 @@ export function commandsIn(checkout) {
   const folder = join(checkout, '.tdd/running')
   if (!existsSync(folder)) return []
   return readdirSync(folder).flatMap((name) => {
-    const text = name.endsWith('.json') ? read(join(folder, name)) : null
+    const text = name.endsWith('.json') ? textOf(join(folder, name)) : null
     if (text === null) return []
     const id = name.slice(0, -5)
-    const done = read(join(folder, `${id}.done`))
+    const done = textOf(join(folder, `${id}.done`))
     return [{ id, ...JSON.parse(text), ended: done === null ? null : Number(done) }]
   })
 }
@@ -51,7 +52,7 @@ function textsBefore(checkout, { id, tree }) {
 
 /** Whether the mod knew of this text of the file, or of a later Write or Edit, after the command began. */
 function isKnown(checkout, [path, blob], at) {
-  const [time, noted] = read(join(checkout, '.tdd/written', path))?.split(' ') ?? ['0']
+  const [time, noted] = textOf(join(checkout, '.tdd/written', path))?.split(' ') ?? ['0']
   return Number(time) >= at && (noted === '-' || noted === blob)
 }
 

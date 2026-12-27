@@ -16,6 +16,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf, judgedInBackground } from './checkout.js'
 import { isChecked } from './config.js'
+import { discard, tell, textOf } from './files.js'
 import { needsModel } from './needs-model.js'
 import { testCommand, withContext } from './new-tests.js'
 import { leavesJobs, shellText } from './shell-text.js'
@@ -174,8 +175,7 @@ export async function noteWrite($, checkout, file, blob = '-') {
 
 /** The change without what the mod has already seen of it since the command began, or null when nothing is left. */
 async function unseen($, checkout, change, at) {
-  const path = `${checkout}/.tdd/written/${change.file}`
-  const [time, blob] = (await $.fs.exists(path)) ? (await $.fs.read(path)).split(' ') : ['0', '-']
+  const [time, blob] = (await textOf($, `${checkout}/.tdd/written/${change.file}`))?.split(' ') ?? ['0', '-']
   if (Number(time) < at) return change
   return blob === '-' || blob === change.now ? null : { ...change, old: blob }
 }
@@ -221,17 +221,14 @@ async function judgeChanges($, call, settings, checkout, before) {
 }
 
 async function forget($, checkout, id) {
-  for (const end of ['json', 'index', 'done']) {
-    const path = `${checkout}/.tdd/running/${id}.${end}`
-    if (await $.fs.exists(path)) await $.fs.remove(path)
-  }
+  for (const end of ['json', 'index', 'done']) await discard($, `${checkout}/.tdd/running/${id}.${end}`)
 }
 
 /** Leaves the record of a command that goes on after its answer, so that each commit has judged what is new. */
 async function goOn($, checkout, id, { reason, ...record }) {
   const path = `${checkout}/.tdd/running/${id}`
   await $.fs.write(`${path}.json`, JSON.stringify({ ...record, goesOn: true }))
-  if (await $.fs.exists(`${path}.done`)) await $.fs.remove(`${path}.done`)
+  await discard($, `${path}.done`)
 }
 
 /**
@@ -331,9 +328,7 @@ export async function compareLeft($) {
       const isOver = ended === null ? isPast : now - ended > COMPARE_LIFE
       if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
       const left = { ...record, goesOn: record.goesOn && !isPast }
-      for (const text of await settle($, { id, at: record.at }, settings, checkout, left)) {
-        await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }).catch(() => {})
-      }
+      for (const text of await settle($, { id, at: record.at }, settings, checkout, left)) await tell($, null, text)
     }
   }
 }

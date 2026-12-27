@@ -1,5 +1,6 @@
 // Which files the mod checks: those in the checked folders of the session's project, in any of its git worktrees.
 import { CONFIG, isChecked, parseConfig } from './config.js'
+import { textOf } from './files.js'
 
 function join(folder, relative) {
   const parts = folder.split('/')
@@ -47,8 +48,8 @@ async function settingsIn($, checkout) {
   const repository = await repositoryOf($, checkout)
   const tops = repository?.endsWith('/.git') ? [checkout, repository.slice(0, -'/.git'.length)] : [checkout]
   for (const top of tops) {
-    const config = `${top}/${CONFIG}`
-    if (await $.fs.exists(config)) return parseConfig(await $.fs.read(config))
+    const text = await textOf($, `${top}/${CONFIG}`)
+    if (text !== null) return parseConfig(text)
   }
   return parseConfig(null)
 }

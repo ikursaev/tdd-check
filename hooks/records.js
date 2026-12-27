@@ -9,6 +9,7 @@
 // And in the git folder that all worktrees share, where neither `git clean` nor a stash changes it:
 //
 //   tdd-check/refused/<blob>.json   { before, reason }: a refused text, by git's name for it (refused-texts.js)
+import { save, textOf } from './files.js'
 
 export const REFUSED_TEXTS = 'tdd-check/refused'
 
@@ -18,16 +19,10 @@ export const JUDGE_LIFE = 130_000
 export const pendingPath = (checkout, id) => `${checkout}/.tdd/pending/${id}.json`
 const refusedPath = (checkout, file) => `${checkout}/.tdd/refused/${file}.json`
 
-/** In one step, so that the gate never reads half a file. */
-export async function save($, path, data) {
-  await $.fs.write(`${path}.part`, JSON.stringify(data))
-  await $.fs.rename(`${path}.part`, path)
-}
-
 /** The entries of a file, oldest first. */
 export async function refusalsOf($, checkout, file) {
-  const path = refusedPath(checkout, file)
-  return (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)).entries : []
+  const text = await textOf($, refusedPath(checkout, file))
+  return text === null ? [] : JSON.parse(text).entries
 }
 
 /** What the entries of a file hold back, as { before, reason }, or null without any. */

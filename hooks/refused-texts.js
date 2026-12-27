@@ -2,7 +2,8 @@
 // commit, whatever became of the file it was written to.
 import { repositoryOf } from './checkout.js'
 import { isChecked } from './config.js'
-import { REFUSED_TEXTS, save } from './records.js'
+import { discard, save, textOf } from './files.js'
+import { REFUSED_TEXTS } from './records.js'
 
 /** Git's name for the text as the content of a file, or null when it has none. */
 export async function blobOf($, checkout, file, text) {
@@ -16,8 +17,7 @@ export async function refusedText($, checkout, file, text) {
   const repository = await repositoryOf($, checkout)
   // Without a refusal so far, git need not start.
   if (text === null || repository === null || !(await $.fs.exists(`${repository}/${REFUSED_TEXTS}`))) return null
-  const path = `${repository}/${REFUSED_TEXTS}/${await blobOf($, checkout, file, text)}.json`
-  return (await $.fs.exists(path)) ? JSON.parse(await $.fs.read(path)) : null
+  return JSON.parse(await textOf($, `${repository}/${REFUSED_TEXTS}/${await blobOf($, checkout, file, text)}.json`))
 }
 
 // What lists the texts of HEAD for isKept.
@@ -42,6 +42,5 @@ export async function noteRefusedText($, checkout, blob, entry) {
   const repository = await repositoryOf($, checkout)
   if (repository === null || blob === null) return
   const path = `${repository}/${REFUSED_TEXTS}/${blob}.json`
-  if (entry !== null) await save($, path, entry)
-  else if (await $.fs.exists(path)) await $.fs.remove(path)
+  await (entry === null ? discard($, path) : save($, path, entry))
 }

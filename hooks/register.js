@@ -7,6 +7,7 @@ import { adoptOrphans, runAndJudge } from './background.js'
 import { checkoutOf } from './checkout.js'
 import { compareLeft, noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits } from './config.js'
+import { textOf } from './files.js'
 import { askModel, promptFor } from './judge.js'
 import { needsModel } from './needs-model.js'
 import { testWrite } from './new-tests.js'
@@ -46,7 +47,7 @@ async function judgeAndRun($, e, { checkout, settings }, { before, after }, run)
 }
 
 async function checkWrite($, e, next, place) {
-  const before = (await $.fs.exists(e.file_path)) ? await $.fs.read(e.file_path) : null
+  const before = await textOf($, e.file_path)
   const after = textAfter(e, before)
   if (after === null) return denied(UNMATCHED)
   const texts = { before, after }

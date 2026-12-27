@@ -1,11 +1,11 @@
 // What the background check still holds against a checkout: the records of ../hooks/records.js in its .tdd folder.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { JUDGE_LIFE, REFUSED_TEXTS } from '../hooks/records.js'
 import { LIST_HEAD, isKept } from '../hooks/refused-texts.js'
-import { isComparing } from './compared.mjs'
+import { isComparing, textOf } from './compared.mjs'
 
 // Less than the hooks' own time in ../hooks/hooks.json.
 const WAIT = 60_000
@@ -16,16 +16,10 @@ function readAll(folder) {
   if (!existsSync(folder)) return []
   const names = readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.json'))
   return names.flatMap((name) => {
-    try {
-      return [[name, JSON.parse(readFileSync(join(folder, name), 'utf8'))]]
-    } catch (error) {
-      if (error.code === 'ENOENT') return []
-      throw error
-    }
+    const text = textOf(join(folder, name))
+    return text === null ? [] : [[name, JSON.parse(text)]]
   })
 }
-
-const textOf = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null)
 
 /** Whether git has the file as it is on disk, so that nothing of it is left to commit. */
 function isCommitted(checkout, file) {

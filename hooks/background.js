@@ -2,25 +2,11 @@
 // verdict removes the record, or turns it into a refusal. The gate holds a commit and the end of a turn while records
 // are pending, and a commit while a refusal stands (gate/verdicts.mjs).
 import { checkoutsOf, judgedInBackground } from './checkout.js'
+import { discard, save, tell, textOf } from './files.js'
 import { amendOutput, askModel, promptFor } from './judge.js'
 import { needsModel } from './needs-model.js'
-import { JUDGE_LIFE, changeRefusals, heldBy, pendingPath, refusalsOf, save } from './records.js'
+import { JUDGE_LIFE, changeRefusals, heldBy, pendingPath, refusalsOf } from './records.js'
 import { blobOf, isCommitted, noteRefusedText, refusedText } from './refused-texts.js'
-
-/** Tells the agent that wrote the file. Nobody listens once it has ended: the records are what counts. */
-async function tell($, { agent }, text) {
-  const message = { type: 'user', content: [{ type: 'text', text: `TDD check: ${text}` }] }
-  await $.session.append({ ...(agent !== null && { agentId: agent }), message }).catch(() => {})
-}
-
-/** Another session may have taken the record away. */
-async function discard($, path) {
-  if (await $.fs.exists(path)) await $.fs.remove(path)
-}
-
-async function textOf($, path) {
-  return (await $.fs.exists(path)) ? $.fs.read(path) : null
-}
 
 async function settle($, checkout, record, verdict) {
   const { id, at, file, before, blob, covered, agent, session } = record
@@ -28,7 +14,7 @@ async function settle($, checkout, record, verdict) {
   const pending = pendingPath(checkout, id)
   if (kind === 'unjudged') {
     await save($, pending, { ...record, failed: reason })
-    return tell($, record, `your write to ${file} ran, but could not be judged: ${reason}. A commit will ask again.`)
+    return tell($, agent, `TDD check: your write to ${file} ran, but could not be judged: ${reason}. A commit will ask again.`)
   }
   const entry = kind === 'pass' ? null : { id, at, before, reason, agent, session }
   const held = heldBy(await changeRefusals($, checkout, file, covered, entry))
@@ -41,7 +27,7 @@ async function settle($, checkout, record, verdict) {
   await discard($, pending)
   if (entry === null) return
   amendOutput(id, () => `TDD check refused this write: ${reason}`)
-  await tell($, record, `your write to ${file} ran, but is refused: ${reason} Undo or correct it: no commit passes until then.`)
+  await tell($, agent, `TDD check: your write to ${file} ran, but is refused: ${reason} Undo or correct it: no commit passes until then.`)
 }
 
 /** Judges a pending record. `ran` resolves to whether the write changed the file. */
