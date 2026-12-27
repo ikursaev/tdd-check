@@ -291,6 +291,73 @@ test('writes and guarded commands are refused while tdd.config.json is wrong', (
   assert.equal(write(project, join(folder(), 'a.md')), null)
 })
 
+/** What the gate says of a call: 'ask', 'deny' or null. */
+function decision(project, tool, tool_input, cwd = project) {
+  const payload = { tool_name: tool, tool_input, cwd, tool_use_id: 'toolu_1' }
+  const { status, stdout, stderr } = runHook('PreToolUse', project, payload, { tool })
+  assert.equal(status, 0, stderr)
+  return stdout === '' ? null : JSON.parse(stdout).hookSpecificOutput.permissionDecision
+}
+
+test('the user is asked before a write to tdd.config.json, unless the settings are wrong', () => {
+  const project = repository()
+  const worktree = join(project, 'build/wt/a')
+  git(project, 'worktree', 'add', '-q', worktree)
+  const all = [project, worktree].map((root) => ({ file_path: join(root, 'tdd.config.json'), content: '{}' }))
+  const said = () => all.map((input) => decision(project, 'Write', input))
+  assert.deepEqual(said(), ['ask', 'ask'])
+  configure(project, { fastPath: true })
+  assert.deepEqual(said(), ['ask', 'ask'])
+  configure(worktree, { folders: [] })
+  assert.deepEqual(said(), ['ask', null])
+  assert.equal(decision(project, 'Write', { file_path: join(project, 'docs/tdd.config.json'), content: '{}' }), null)
+})
+
+test('the user is asked before a command that writes tdd.config.json, unless the settings are wrong', () => {
+  const project = repository()
+  const writes = [
+    'echo {} > tdd.config.json',
+    `cd ${folder()} && echo {} >> "${project}/tdd.config.json"`,
+    'jq .x build/a.json | tee ./tdd.config.json',
+    "sed -i '' s/a/b/ tdd.config.json",
+    'rm -f tdd.config.json',
+    'cp build/a.json tdd.config.json',
+    'git checkout main -- tdd.config.json',
+    "python3 - <<'EOF'\nopen('tdd.config.json', 'w')\nEOF",
+    'echo {} >| tdd.config.json',
+    'mv build/a.json tdd.config.json',
+    'touch tdd.config.json',
+    'ln -sf build/a.json tdd.config.json',
+    'dd if=build/a.json of=tdd.config.json',
+    'truncate -s 0 tdd.config.json',
+    'curl -o tdd.config.json localhost',
+    "perl -pi -e 's/a/b/' tdd.config.json",
+    'git restore tdd.config.json',
+    `node -e "fs.writeFileSync('tdd.config.json', '{}')"`,
+    `python -c "open('tdd.config.json', 'w')"`,
+  ]
+  const others = [
+    'cat tdd.config.json',
+    'jq .x tdd.config.json 2>/dev/null > build/x',
+    'git diff tdd.config.json; rm build/x',
+    `cd ${folder()} && echo {} > tdd.config.json`,
+  ]
+  const said = (commands) => commands.map((command) => [command, decision(project, 'Bash', { command })])
+  assert.deepEqual(said(writes), writes.map((command) => [command, 'ask']))
+  assert.deepEqual(said(others), others.map((command) => [command, null]))
+  assert.equal(decision(project, 'Bash', { command: 'echo {} > tdd.config.json; echo x > src/a.py' }), 'deny')
+  configure(project, { model: '' })
+  assert.deepEqual(said(['cat tdd.config.json', 'echo {} > tdd.config.json']).map(([, what]) => what), [null, null])
+})
+
+test('the user is asked for the settings in any case, where the file system ignores it', (t) => {
+  const project = repository()
+  configure(project, {})
+  if (!existsSync(join(project, 'TDD.config.json'))) return t.skip('this file system minds the case')
+  assert.equal(decision(project, 'Write', { file_path: join(project, 'TDD.config.json'), content: '{}' }), 'ask')
+  assert.equal(decision(project, 'Bash', { command: 'echo {} > TDD.config.json' }), 'ask')
+})
+
 test('the settings of earlier versions are ignored', () => {
   const project = repository()
   configure(project, { commitCheck: { session: true, gitHook: false, testCommand: 'npm test' }, blockShellWrites: false, compareShellWrites: false, shellWrites: 'allow' })

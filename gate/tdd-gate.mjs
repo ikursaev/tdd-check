@@ -13,7 +13,7 @@ import { leavesJobs, shellText } from '../hooks/shell-text.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
 import { checkoutsOf, hasOwnGate, holderOf, readConfig, realPath } from './project.mjs'
-import { forbiddenCommands } from './tdd-rules.mjs'
+import { forbiddenCommands, WRITES_SETTINGS } from './tdd-rules.mjs'
 
 const NOT_LOADED =
   'the tdd-check mod did not run for this write, so nothing checked it. Changing the write does not help. Stop and ' +
@@ -21,6 +21,7 @@ const NOT_LOADED =
 const NOTEBOOK =
   'an edit of a notebook is judged only after it ran, and `judgeInBackground` is false here. Stop and ask the user to ' +
   'make the edit, or to add the notebook to skip.files in tdd.config.json.'
+const SETTINGS = `this changes ${CONFIG}, the settings of the TDD check. Without your approval it stays as it is.`
 const LEADING_CD =
   /^[ \t]*cd[ \t]+(?:--[ \t]+)?(?:([/][A-Za-z0-9_./-]*)|'([/][^'\r\n]*)'|"([/][^"$`\\\r\n]*)")[ \t]+&&(?!&)/
 const DAY = 24 * 60 * 60 * 1000
@@ -38,12 +39,14 @@ function dropOldMarkers(folder) {
   }
 }
 
+/** Whether the file holds the settings of the checkout. Some file systems ignore case. */
+const isSettings = (file, checkout) => relative(checkout, file).toLowerCase() === CONFIG
+
 function writeRefusal(path) {
   const file = realPath(path)
   const checkouts = checkoutsOf(project)
   const checkout = holderOf(file, checkouts)
-  // Its settings can always be written: the way to correct wrong ones.
-  if (checkout === undefined || file === join(checkout, CONFIG)) return null
+  if (checkout === undefined || isSettings(file, checkout)) return null
   const config = readConfig(checkout, checkouts)
   if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), config)) return null
   const id = payload.tool_use_id
@@ -80,6 +83,16 @@ function reasonOf(check) {
   }
 }
 
+/** Whether the settings of the checkout can be used. Wrong ones may be corrected without the user. */
+const hasSettings = (checkout, checkouts) => reasonOf(() => void readConfig(checkout, checkouts)) === undefined
+
+function writesSettings(path) {
+  const file = realPath(path)
+  const checkouts = checkoutsOf(project)
+  const checkout = holderOf(file, checkouts)
+  return checkout !== undefined && isSettings(file, checkout) && hasSettings(checkout, checkouts)
+}
+
 /**
  * Whether the mod tells what this call writes to the checkout (../hooks/compare.js), so that its text doesn't matter.
  * Not so for what goes on after the call.
@@ -90,11 +103,22 @@ const isCovered = (command, config, checkout) =>
   !payload.tool_input.run_in_background &&
   !leavesJobs(shellText(command))
 
+/** The checkouts whose settings a command is held to: none when it runs elsewhere. */
+function placesOf(command, checkouts) {
+  if (runsElsewhere(command, checkouts)) return []
+  const named = placesIn(command, realPath(payload.cwd ?? project), checkouts)
+  return named.length > 0 ? named : [project]
+}
+
+function commandWritesSettings(command) {
+  if (!WRITES_SETTINGS.test(command)) return false
+  const checkouts = checkoutsOf(project)
+  return placesOf(command, checkouts).some((checkout) => hasSettings(checkout, checkouts))
+}
+
 function brokenRule(command) {
   const checkouts = checkoutsOf(project)
-  if (runsElsewhere(command, checkouts)) return commitRefusal(command, project)
-  const named = placesIn(command, realPath(payload.cwd ?? project), checkouts)
-  for (const checkout of named.length > 0 ? named : [project]) {
+  for (const checkout of placesOf(command, checkouts)) {
     const config = readConfig(checkout, checkouts)
     const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
     if (broken !== undefined && !isCovered(command, config, checkout)) return broken.reason
@@ -108,14 +132,23 @@ function commandRefusal(command) {
 }
 
 const { command, file_path, notebook_path } = payload.tool_input
+// The check before Node (tdd-gate.sh) found that the command names tdd.config.json and can break no rule.
+const onlySettings = process.argv[2] === 'settings'
+
+const path = payload.tool_name === 'Bash' ? null : resolve(payload.cwd ?? project, file_path ?? notebook_path)
 
 function refusalOf() {
-  if (payload.tool_name === 'Bash') return commandRefusal(command)
-  return hasOwnGate(project) ? null : reasonOf(() => writeRefusal(resolve(payload.cwd ?? project, file_path ?? notebook_path)))
+  if (path === null) return onlySettings ? null : commandRefusal(command)
+  return hasOwnGate(project) ? null : reasonOf(() => writeRefusal(path))
+}
+
+const asksUser = () => (path === null ? commandWritesSettings(command) : !hasOwnGate(project) && writesSettings(path))
+
+function decide(permissionDecision, reason) {
+  const decision = { permissionDecision, permissionDecisionReason: `TDD check: ${reason}` }
+  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }))
 }
 
 const reason = refusalOf()
-if (reason !== null) {
-  const decision = { permissionDecision: 'deny', permissionDecisionReason: `TDD check: ${reason}` }
-  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }))
-}
+if (reason !== null) decide('deny', reason)
+else if (asksUser()) decide('ask', SETTINGS)

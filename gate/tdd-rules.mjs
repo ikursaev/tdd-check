@@ -63,6 +63,13 @@ const RULES = [
 ]
 
 /**
+ * A command that looks like a write to tdd.config.json. The user is asked before it runs, so here a false positive
+ * costs a question.
+ */
+export const WRITES_SETTINGS =
+  /(?:>\|?\s*[^\s;&|<>]*|(?:\b(?:tee|cp|mv|rm|touch|ln|dd|truncate|curl)\b|\b(?:sed|perl)\s+-[a-z-]*i|\bgit\s[^;&|\n]*\b(?:checkout|restore)\b)[^;&|\n]*|\b(?:python3?|node)\b[^\n]*(?:<<|\s-[ce]\s)[\s\S]*)tdd\.config\.json/i
+
+/**
  * The rules for the project's settings. Of `packages/api/src` they look for
  * `src`, because a command can reach the folder by a relative path.
  */

@@ -131,6 +131,8 @@ Not seen: a script that writes to a worktree its command doesn't name. Changes t
 
 An invalid file blocks project writes, commits and guarded shell commands until it is fixed.
 
+Claude Code asks you before Claude changes the file, unless it is invalid. That holds for shell commands whose text looks like a write to it, not for a script that does it.
+
 ## Test runners
 - **Python:** pytest, in files named `test_*.py` or `*_test.py`.
 - **JavaScript and TypeScript:** Vitest, Jest and `node --test`, in files named `*.test.*` or `*.spec.*` or in `__tests__`. The runner is the one the file imports, else the one in the nearest `package.json` that has Vitest or Jest. It runs in the folder of that `package.json`, from the project's `node_modules`. For `node --test`, options before `--test` in a script of `package.json` are kept, such as `--import tsx`.

@@ -55,9 +55,11 @@ folder_names() {
   echo "${names[*]}"
 }
 
+only=
 # Matching a large payload is slower than starting Node.
 if ((${#payload} < 10000)) && names=$(all_names); then
   shopt -s nocasematch
-  [[ $payload =~ ${names//$'\n'/|}|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
+  [[ $payload =~ ${names//$'\n'/|}|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || only=settings
+  [[ -z $only || $payload == *tdd.config.json* ]] || exit 0
 fi
-node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" <<<"$payload" || exit 2
+node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" $only <<<"$payload" || exit 2
