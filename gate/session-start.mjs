@@ -6,10 +6,8 @@
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ConfigError, runsPytest } from '../hooks/config.js'
-import { runnerIn } from '../hooks/javascript.js'
 import { quoted, RECORDER, register } from './git-hook.mjs'
-import { hasOwnGate, isInGit, readConfig, realPath } from './project.mjs'
+import { hasOwnGate, isInGit, realPath } from './project.mjs'
 
 // These let the runners record, and the commit check know that this session's runs are recorded.
 const FOR_PYTEST = [
@@ -40,19 +38,10 @@ function setUp(project) {
     return
   }
   if (!process.env.CLAUDE_ENV_FILE) return
-  // With another runner no run is recorded, so none is asked for.
-  const { commands, command, jsCommand } = readConfig(project).newTests
-  const own = commands.map((block) => block.command)
-  const lines = [...own, command].some(runsPytest) ? [...FOR_PYTEST] : []
-  const mayRunNode = [...own, jsCommand].some((one) => one === null || runnerIn(one) !== null)
-  if (mayRunNode && hasPackage(project)) lines.push(...FOR_NODE)
-  if (lines.length > 0) appendFileSync(process.env.CLAUDE_ENV_FILE, `${lines.join('\n')}\n`)
+  // Whatever the settings are: they can change before the session ends.
+  const lines = [...FOR_PYTEST, ...(hasPackage(project) ? FOR_NODE : [])]
+  appendFileSync(process.env.CLAUDE_ENV_FILE, `${lines.join('\n')}\n`)
 }
 
 const payload = JSON.parse(readFileSync(0, 'utf8'))
-try {
-  setUp(process.env.CLAUDE_PROJECT_DIR || payload.cwd)
-} catch (error) {
-  // The gate says what is wrong with the settings.
-  if (!(error instanceof ConfigError)) throw error
-}
+setUp(process.env.CLAUDE_PROJECT_DIR || payload.cwd)
