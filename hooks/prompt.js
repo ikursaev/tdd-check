@@ -2,7 +2,6 @@
 // file, and reads the verdict. The text is the same as Probity's (test/prompt.test.mjs).
 import { RESPONSE_SPEC, RULES } from './rules.js'
 
-const MAX_EVENTS = 10
 const MAX_CHARS = 6000
 
 function clip(text) {
@@ -21,7 +20,7 @@ const outputText = (content) =>
  * The session's last `max` prompts and tool calls, oldest first, without the call being judged. `changes` may hold, by
  * a call's id, a function that corrects its output.
  */
-export function recentEvents(messages, currentId, changes = new Map(), max = MAX_EVENTS) {
+export function recentEvents(messages, currentId, changes, max) {
   const events = []
   const calls = new Map()
   for (const { role, content } of messages) {
@@ -62,9 +61,11 @@ export function promptBlocks(events, before, path, after) {
 
 /** The verdict in a reply, or null when it holds none. */
 export function readVerdict(text) {
-  for (let start = text.lastIndexOf('{'); start !== -1; start = start === 0 ? -1 : text.lastIndexOf('{', start - 1)) {
+  const end = text.lastIndexOf('}') + 1
+  for (let start = end; start >= 0; start -= 1) {
+    if (text[start] !== '{') continue
     try {
-      const value = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1))
+      const value = JSON.parse(text.slice(start, end))
       if (['pass', 'violation'].includes(value?.kind) && typeof value.reason === 'string') return value
     } catch {
       // Not the start of the verdict: try the brace before it.

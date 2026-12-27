@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { parseConfig } from '../hooks/config.js'
 import { promptBlocks, recentEvents } from '../hooks/prompt.js'
 
 const DIST = new URL('../node_modules/@nizos/probity/dist/', import.meta.url)
@@ -49,7 +50,7 @@ async function probitysPrompt(messages, before) {
 for (const [session, messages] of Object.entries({ 'a session': SESSION, 'no history': [] })) {
   for (const [file, before] of Object.entries({ 'an existing file': 'old\n', 'a new file': null })) {
     test(`${session}, ${file}`, async () => {
-      const events = recentEvents([...messages, use('now', 'Write', {})], 'now')
+      const events = recentEvents([...messages, use('now', 'Write', {})], 'now', new Map(), parseConfig(null).maxEvents)
       const blocks = promptBlocks(events, before, '/p/a.py', 'new\n')
       assert.equal(blocks.map((block) => block.text).join(''), await probitysPrompt(messages, before))
     })

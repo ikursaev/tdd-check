@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { placesIn } from '../hooks/compare.js'
 import { CONFIG, ConfigError, commits, isChecked } from '../hooks/config.js'
-import { leavesJobs, shellText } from '../hooks/shell-text.js'
+import { leavesJobs } from '../hooks/shell-text.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
 import { checkoutsOf, hasOwnGate, holderOf, readConfig, realPath, textOf } from './project.mjs'
@@ -110,7 +110,7 @@ const isCovered = (command, config, checkout) =>
   isCompared(checkout, payload.tool_use_id) &&
   payload.tool_name === 'Bash' &&
   !payload.tool_input.run_in_background &&
-  !leavesJobs(shellText(command))
+  !leavesJobs(command)
 
 const ruleAgainst = (command, config) => forbiddenCommands(config).find(({ match }) => match.test(command))
 

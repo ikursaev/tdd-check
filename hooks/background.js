@@ -68,7 +68,7 @@ export async function runAndJudge($, e, { checkout, settings }, { before, after 
     }
     return answer
   }
-  if (!needsModel(settings, e.file_path, before, after)) {
+  if (base !== before && !needsModel(settings, e.file_path, before, after)) {
     // Harmless in itself, but what was refused is still in the text.
     const answer = await run()
     if (await hasRun()) await noteRefusedText($, checkout, await blobOf($, checkout, file, after), { before: base, reason })

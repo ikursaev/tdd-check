@@ -21,7 +21,7 @@ import { isChecked } from './config.js'
 import { discard, save, tell, textOf } from './files.js'
 import { needsModel } from './needs-model.js'
 import { testCommand, withContext } from './new-tests.js'
-import { leavesJobs, shellText } from './shell-text.js'
+import { leavesJobs } from './shell-text.js'
 
 const MOST_JUDGED = 10
 const MOST_READ = 100
@@ -150,7 +150,7 @@ async function snapshot($, id, { checkout, settings }, record) {
 async function changesIn($, root, before, after, settings) {
   if (before.tree === after.tree) return []
   const out = await sh($, CHANGES, [root, before.tree, after.tree, before.stash, settings.folders.join(' ')])
-  const [changed, there = '', head = '', committed = '', staged = ''] = out.split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
+  const [changed, there, head, committed, staged] = out.split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
   if (changed.length === 0) return []
   const seen = new Set(there.map((line) => line.split(/[ \t]/)[2]))
   const known = new Set(committed.map((line) => line.replace(/^\S+ \S+ /, '')))
@@ -161,13 +161,13 @@ async function changesIn($, root, before, after, settings) {
       known.add(stage === '0' ? `${blob}\t${file}` : file)
     }
   }
-  return changed
-    .map((line) => {
-      const [fields, file] = line.split('\t')
-      const [, mode, old, now] = fields.split(' ')
-      return { file, old, now, isLinkToRepository: mode === '160000' }
-    })
-    .filter(({ file, now, isLinkToRepository }) => !isLinkToRepository && isChecked(file, settings) && !seen.has(now) && !known.has(`${now}\t${file}`) && !known.has(file))
+  return changed.flatMap((line) => {
+    const [fields, file] = line.split('\t')
+    const [, mode, old, now] = fields.split(' ')
+    const isLinkToRepository = mode === '160000'
+    const isKnown = seen.has(now) || known.has(file) || known.has(`${now}\t${file}`)
+    return isLinkToRepository || isKnown || !isChecked(file, settings) ? [] : [{ file, old, now }]
+  })
 }
 
 /** Notes that the mod knows of a write to the file. */
@@ -188,8 +188,8 @@ async function textsOf($, checkout, id, { old, now }) {
   return { before: isNone(old) ? null : before, after }
 }
 
-const tooMany = (count, most) =>
-  `it changed ${count} files in the checked folders, and at most ${most} are judged for one command. Undo it, or go in smaller steps with a commit after each`
+const tooMany = (count) =>
+  `it changed ${count} files in the checked folders, and at most ${MOST_JUDGED} are judged for one command. Undo it, or go in smaller steps with a commit after each`
 
 /**
  * Has judged what a command changed in a checkout since `before`. Returns { writes }, or { reason } when it can't be.
@@ -203,7 +203,7 @@ async function judgeChanges($, call, settings, checkout, before) {
     const left = await unseen($, checkout, change, at)
     if (left !== null) changes.push(left)
   }
-  if (changes.length > MOST_READ) return { reason: tooMany(changes.length, MOST_JUDGED) }
+  if (changes.length > MOST_READ) return { reason: tooMany(changes.length) }
   const writes = []
   for (const change of changes) {
     const texts = await textsOf($, checkout, id, change)
@@ -213,7 +213,7 @@ async function judgeChanges($, call, settings, checkout, before) {
     writes.push({ ...change, texts, path: `${checkout}/${change.file}` })
   }
   const asked = writes.filter(({ path, texts }) => needsModel(settings, path, texts.before, texts.after)).length
-  if (asked > MOST_JUDGED) return { reason: tooMany(asked, MOST_JUDGED) }
+  if (asked > MOST_JUDGED) return { reason: tooMany(asked) }
   for (const [index, { file, now, path, texts }] of writes.entries()) {
     const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
     await runAndJudge($, write, { checkout, settings }, texts, async () => null)
@@ -300,7 +300,7 @@ export async function runCompared($, e, run) {
   if (!/^[\w-]+$/.test(id ?? '')) return run()
   const all = placesIn(e.command, await $.session.cwd(), await checkoutsOf($))
   const named = await judgedInBackground($, all)
-  const [at, session, goesOn] = [await $.clock.now(), await $.session.id(), leavesJobs(shellText(e.command))]
+  const [at, session, goesOn] = [await $.clock.now(), await $.session.id(), leavesJobs(e.command)]
   const covers = named.length === all.length && !goesOn && !e.run_in_background && e.tool !== 'Monitor'
   live.add(id)
   try {

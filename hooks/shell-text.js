@@ -3,6 +3,8 @@
 // It reads the shell's grammar roughly and never fails: from a quote that doesn't close on, the text stays as it is.
 
 const SHELL = /(?:^|\/)(?:ba|z|da|k)?sh$/
+// The start of a heredoc, but not of a `<<<`.
+const HEREDOC = /^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|(\\?)([^\s;&|()<>'"\\]+))/
 // A blank or an operator inside quotes loses its meaning, and the words around it must not look like words of their own.
 const flat = (text) => text.replace(/[^\w.,:/@%+=-]/g, '_')
 
@@ -83,8 +85,10 @@ function heredocs(command, at, open, words) {
 }
 
 /** Whether part of the command may go on after it: a job of the shell (`&`), or a program that starts one. */
-export const leavesJobs = (text) =>
-  /(?<![&>|<\\])&(?![&>])/.test(text) || /(?<![\w./-])(?:setsid|nohup|disown|coproc|tmux|screen|systemd-run|daemonize|at|batch)(?=\s)/.test(text)
+export function leavesJobs(command) {
+  const text = shellText(command)
+  return /(?<![&>|<\\])&(?![&>])/.test(text) || /(?<![\w./-])(?:setsid|nohup|disown|coproc|tmux|screen|systemd-run|daemonize|at|batch)(?=\s)/.test(text)
+}
 
 /** The command without comments, with quoted text made harmless and pasted text left out. */
 export function shellText(command) {
@@ -106,7 +110,7 @@ export function shellText(command) {
   }
   for (let i = 0; i < command.length; ) {
     const char = command[i]
-    const heredoc = /^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|(\\?)([^\s;&|()<>'"\\]+))/.exec(char === '<' && command[i - 1] !== '<' ? command.slice(i, i + 200) : '')
+    const heredoc = char === '<' && command[i - 1] !== '<' ? HEREDOC.exec(command.slice(i, i + 200)) : null
     if (char === '\\') {
       if (command[i + 1] !== '\n') add(command.slice(i, i + 2))
       i += 2
@@ -123,7 +127,7 @@ export function shellText(command) {
     } else if (char === '#' && word === '' && !/\$$/.test(out)) {
       const end = command.indexOf('\n', i)
       i = end === -1 ? command.length : end
-    } else if (heredoc !== null && command[i + 2] !== '<') {
+    } else if (heredoc !== null) {
       endWord()
       open.push({ end: heredoc[1] ?? heredoc[2] ?? heredoc[4], isPlain: heredoc[4] === undefined || heredoc[3] !== '' })
       out += '<< '

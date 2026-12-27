@@ -202,6 +202,13 @@ export function foldersAbove(path) {
   return [...parts.map((_, index) => parts.slice(0, parts.length - index).join('/')), '']
 }
 
+/** Whether a package has the runner that a file imports, or exactly one when the file names none (null). */
+function provides(one, imported) {
+  if (imported === null) return runnersOf(one).length === 1
+  if (imported === 'node') return nodeCommand(one) !== undefined
+  return Object.hasOwn(one.dependencies, imported)
+}
+
 /**
  * How to run a test file, as { runner, folder, command }, or null when no known runner runs it. `packages` are the
  * package.json files above it as { folder, text }, nearest first, and `command` is that of the settings or null. The
@@ -211,7 +218,7 @@ export function testRunOf(text, packages, command) {
   const imported = importedRunner(text)
   if (imported === 'other') return null
   const all = packages.map((one) => ({ folder: one.folder, ...parsed(one.text) }))
-  const holder = all.find((one) => (imported === 'node' ? nodeCommand(one) : imported === null ? runnersOf(one).length === 1 : Object.hasOwn(one.dependencies, imported)))
+  const holder = all.find((one) => provides(one, imported))
   const runner = imported ?? (holder && runnersOf(holder)[0]) ?? null
   const folder = holder?.folder ?? ''
   if (command !== null) return { runner: runnerIn(command), folder, command }
