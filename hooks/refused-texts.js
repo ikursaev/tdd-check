@@ -17,7 +17,8 @@ export async function refusedText($, checkout, file, text) {
   const repository = await repositoryOf($, checkout)
   // Without a refusal so far, git need not start.
   if (text === null || repository === null || !(await $.fs.exists(`${repository}/${REFUSED_TEXTS}`))) return null
-  return JSON.parse(await textOf($, `${repository}/${REFUSED_TEXTS}/${await blobOf($, checkout, file, text)}.json`))
+  const entry = await textOf($, `${repository}/${REFUSED_TEXTS}/${await blobOf($, checkout, file, text)}.json`)
+  return entry === null ? null : JSON.parse(entry)
 }
 
 // What lists the texts of HEAD for isKept.

@@ -18,7 +18,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf, judgedInBackground } from './checkout.js'
 import { isChecked } from './config.js'
-import { discard, save, tell, textOf } from './files.js'
+import { discard, namesIn, save, tell, textOf } from './files.js'
 import { needsModel } from './needs-model.js'
 import { testCommand, withContext } from './new-tests.js'
 import { leavesJobs } from './shell-text.js'
@@ -229,7 +229,7 @@ async function forget($, checkout, id) {
 /** Leaves the record of a command that goes on after its answer, so that each commit has judged what is new. */
 async function goOn($, checkout, id, { reason, failed, ...record }) {
   const path = `${checkout}/.tdd/running/${id}`
-  await $.fs.write(`${path}.json`, JSON.stringify({ ...record, goesOn: true }))
+  await save($, `${path}.json`, { ...record, goesOn: true })
   await discard($, `${path}.done`)
 }
 
@@ -245,7 +245,7 @@ async function settle($, call, settings, checkout, record) {
       await (record.goesOn ? goOn($, checkout, call.id, record) : forget($, checkout, call.id))
       return await testCommand($, call, { checkout, settings }, writes)
     }
-    await $.fs.write(path, JSON.stringify({ ...record, reason }))
+    await save($, path, { ...record, reason })
     return record.reason === reason ? [] : [`TDD check: your shell command is refused: ${reason}. No commit with these files passes until then.`]
   } catch (error) {
     await save($, path, { ...record, failed: true }).catch(() => {})
@@ -325,7 +325,7 @@ export async function compareLeft($) {
   const [now, session] = [await $.clock.now(), await $.session.id()]
   for (const { checkout, settings } of await judgedInBackground($, await checkoutsOf($))) {
     const folder = `${checkout}/.tdd/running`
-    const names = (await $.fs.exists(folder)) ? (await $.fs.list(folder)).map(({ name }) => name) : []
+    const names = await namesIn($, folder)
     for (const name of names.filter((text) => text.endsWith('.json'))) {
       const id = name.slice(0, -5)
       const record = JSON.parse(await $.fs.read(`${folder}/${name}`))

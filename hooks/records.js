@@ -17,7 +17,7 @@ export const REFUSED_TEXTS = 'tdd-check/refused'
 export const JUDGE_LIFE = 130_000
 
 export const pendingPath = (checkout, id) => `${checkout}/.tdd/pending/${id}.json`
-const refusedPath = (checkout, file) => `${checkout}/.tdd/refused/${file}.json`
+export const refusedPath = (checkout, file) => `${checkout}/.tdd/refused/${file}.json`
 
 /** The entries of a file, oldest first. */
 export async function refusalsOf($, checkout, file) {

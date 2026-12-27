@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { JUDGE_LIFE, REFUSED_TEXTS } from '../hooks/records.js'
+import { JUDGE_LIFE, REFUSED_TEXTS, refusedPath } from '../hooks/records.js'
 import { LIST_HEAD, isKept } from '../hooks/refused-texts.js'
 import { isComparing } from './compared.mjs'
 import { textOf } from './project.mjs'
@@ -53,7 +53,7 @@ function refusedIn(checkout) {
     if (textOf(join(checkout, file)) !== entries[0].before && !isCommitted(checkout, file)) {
       return entries.map((entry) => ({ ...entry, file, checkout }))
     }
-    rmSync(join(checkout, '.tdd/refused', `${file}.json`), { force: true })
+    rmSync(refusedPath(checkout, file), { force: true })
     return []
   })
 }

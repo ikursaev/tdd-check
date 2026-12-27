@@ -6,6 +6,11 @@ export async function textOf($, path) {
   return (await $.fs.exists(path)) ? $.fs.read(path) : null
 }
 
+/** The names in a folder, none without one. */
+export async function namesIn($, folder) {
+  return (await $.fs.exists(folder)) ? (await $.fs.list(folder)).map(({ name }) => name) : []
+}
+
 /** Removes a file that may be gone already. */
 export async function discard($, path) {
   if (await $.fs.exists(path)) await $.fs.remove(path)

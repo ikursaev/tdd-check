@@ -2,7 +2,7 @@
 // verdict removes the record, or turns it into a refusal. The gate holds a commit and the end of a turn while records
 // are pending, and a commit while a refusal stands (gate/verdicts.mjs).
 import { checkoutsOf, judgedInBackground } from './checkout.js'
-import { discard, save, tell, textOf } from './files.js'
+import { discard, namesIn, save, tell, textOf } from './files.js'
 import { amendOutput, askModel, promptFor } from './judge.js'
 import { needsModel } from './needs-model.js'
 import { JUDGE_LIFE, changeRefusals, heldBy, pendingPath, refusalsOf } from './records.js'
@@ -87,23 +87,21 @@ export async function runAndJudge($, e, { checkout, settings }, { before, after 
   }
 }
 
-const isJson = ({ name }) => name.endsWith('.json')
-
 /** Has the writes judged that nobody is judging any more: the model failed, or their session ended. */
 export async function adoptOrphans($) {
   const now = await $.clock.now()
   for (const { checkout, settings } of await judgedInBackground($, await checkoutsOf($))) {
     const folder = `${checkout}/.tdd/pending`
-    const names = (await $.fs.exists(folder)) ? (await $.fs.list(folder)).filter(isJson) : []
-    for (const { name } of names) {
-      const { failed, ...record } = JSON.parse(await $.fs.read(`${folder}/${name}`))
+    for (const name of (await namesIn($, folder)).filter((text) => text.endsWith('.json'))) {
+      const path = `${folder}/${name}`
+      const { failed, ...record } = JSON.parse(await $.fs.read(path))
       if (failed === undefined && now - record.at < JUDGE_LIFE) continue
       if ((await textOf($, `${checkout}/${record.file}`)) === record.before) {
-        await discard($, `${folder}/${name}`)
+        await discard($, path)
         continue
       }
       const adopted = { ...record, at: now }
-      await save($, `${folder}/${name}`, adopted)
+      await save($, path, adopted)
       judge($, { checkout, settings }, adopted, true)
     }
   }

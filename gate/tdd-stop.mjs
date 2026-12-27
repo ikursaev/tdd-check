@@ -4,8 +4,8 @@
 // It waits for the verdicts on the agent's own writes and reports each refusal once, so no agent is held for ever: the
 // commit stays blocked by commit-check.mjs. Any failure here lets the turn end.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { ConfigError } from '../hooks/config.js'
+import { refusedPath } from '../hooks/records.js'
 import { checkoutsOf, hasOwnGate, readConfig } from './project.mjs'
 import { listed, refusalsOf } from './verdicts.mjs'
 
@@ -16,7 +16,7 @@ const project = process.env.CLAUDE_PROJECT_DIR || payload.cwd
 function markTold(refused) {
   const ids = refused.map(({ id }) => id)
   for (const { checkout, file } of refused) {
-    const path = join(checkout, '.tdd/refused', `${file}.json`)
+    const path = refusedPath(checkout, file)
     const { entries } = JSON.parse(readFileSync(path, 'utf8'))
     const told = entries.map((entry) => ({ ...entry, told: entry.told || ids.includes(entry.id) }))
     writeFileSync(`${path}.part`, JSON.stringify({ entries: told }))
