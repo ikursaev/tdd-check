@@ -25,9 +25,9 @@ function markTold(refused) {
 }
 
 /** Whether refusals count in the checkout. They do while its settings are wrong. */
-function countsIn(checkout, checkouts) {
+async function countsIn(checkout, checkouts) {
   try {
-    return readConfig(checkout, checkouts).judgeInBackground
+    return (await readConfig(checkout, checkouts)).judgeInBackground
   } catch (error) {
     if (error instanceof ConfigError) return true
     throw error
@@ -37,7 +37,9 @@ function countsIn(checkout, checkouts) {
 if (!payload.stop_hook_active && !hasOwnGate(project)) {
   const agent = payload.agent_id ?? null
   const isOwn = (record) => record.session === payload.session_id && record.agent === agent && !record.told
-  const refused = await refusalsOf(checkoutsOf(project).filter((checkout, _, all) => countsIn(checkout, all)), isOwn)
+  const checkouts = checkoutsOf(project)
+  const counts = await Promise.all(checkouts.map((checkout) => countsIn(checkout, checkouts)))
+  const refused = await refusalsOf(checkouts.filter((_, index) => counts[index]), isOwn)
   if (refused.length > 0) {
     markTold(refused)
     console.error(`TDD check: these writes ran, but are refused. Undo or correct each; no commit passes until then.\n${listed(refused)}`)

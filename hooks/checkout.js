@@ -41,10 +41,10 @@ async function holderOf($, path, project) {
 }
 
 /**
- * The settings of a checkout: the file at its top, or else that of the main checkout. Throws when they are wrong. The
- * gate has the same rule (readConfig in ../gate/project.mjs).
+ * The settings of a checkout: the file at its top, or else that of the main checkout. Throws a ConfigError when they
+ * can't be used. The gate asks here too (../gate/project.mjs), so of `$` this takes only `$.fs`.
  */
-async function settingsIn($, checkout) {
+export async function settingsIn($, checkout) {
   const repository = await repositoryOf($, checkout)
   const tops = repository?.endsWith('/.git') ? [checkout, repository.slice(0, -'/.git'.length)] : [checkout]
   for (const top of tops) {

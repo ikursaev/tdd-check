@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
-import { CONFIG, parseConfig } from '../hooks/config.js'
+import { settingsIn } from '../hooks/checkout.js'
 
 /** The text of a file, or null without one. The mod may take a record away at any time. */
 export function textOf(path) {
@@ -45,14 +45,11 @@ export function checkoutsOf(folder) {
 export const holderOf = (path, checkouts) =>
   checkouts.filter((folder) => isInside(path, folder)).sort((a, b) => b.length - a.length)[0]
 
-/**
- * The settings of the checkout that `folder` is in: the file at its top, or else that of the main checkout. Throws a
- * ConfigError when they can't be used.
- */
-export function readConfig(folder, checkouts = checkoutsOf(folder)) {
-  const own = holderOf(realPath(folder), checkouts) ?? folder
-  return parseConfig(textOf(join(own, CONFIG)) ?? textOf(join(checkouts[0], CONFIG)))
-}
+// What the mod's code needs of its `$` to find the settings.
+const $ = { fs: { exists: async (path) => existsSync(path), read: async (path) => readFileSync(path, 'utf8') } }
+
+/** The settings of the checkout that `folder` is in. Rejects with a ConfigError when they can't be used. */
+export const readConfig = (folder, checkouts = checkoutsOf(folder)) => settingsIn($, holderOf(realPath(folder), checkouts) ?? folder)
 
 /**
  * Whether the project holds a copy of the check from before 5.0 and starts that one's gate. This one then stands aside:

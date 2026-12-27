@@ -122,6 +122,18 @@ test('a checkout with its git folder elsewhere, like a submodule, is guarded by 
   assert.equal(run(project, 'echo x > src/a.py'), null)
 })
 
+test('a worktree of a bare repository has its own settings or the defaults, like in the mod', () => {
+  const [seed, home] = [repository(), folder()]
+  const [bare, own, plain] = ['r.git', 'own', 'plain'].map((name) => join(home, name))
+  git(home, 'clone', '-q', '--bare', seed, bare)
+  for (const worktree of [own, plain]) git(bare, 'worktree', 'add', '-q', worktree)
+  configure(own, { folders: ['lib'] })
+  for (const [checkout, checked, other] of [[own, 'lib', 'src'], [plain, 'src', 'lib']]) {
+    assert.match(write(own, join(checkout, checked, 'a.py')), /did not run/)
+    assert.equal(write(own, join(checkout, other, 'a.py')), null)
+  }
+})
+
 test('a submodule inside a worktree is held to its own settings', () => {
   const outer = repository()
   const worktree = join(folder(), 'w')

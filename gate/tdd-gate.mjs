@@ -42,12 +42,12 @@ function dropOldMarkers(folder) {
 /** Whether the file holds the settings of the checkout. Some file systems ignore case. */
 const isSettings = (file, checkout) => relative(checkout, file).toLowerCase() === CONFIG
 
-function writeRefusal(path) {
+async function writeRefusal(path) {
   const file = realPath(path)
   const checkouts = checkoutsOf(project)
   const checkout = holderOf(file, checkouts)
   if (checkout === undefined || isSettings(file, checkout)) return null
-  const config = readConfig(checkout, checkouts)
+  const config = await readConfig(checkout, checkouts)
   if (!isChecked(relative(checkout, file).replaceAll('\\', '/'), config)) return null
   const id = payload.tool_use_id
   if (payload.tool_name === 'NotebookEdit' && !config.judgeInBackground) return NOTEBOOK
@@ -74,9 +74,9 @@ function runsElsewhere(command, checkouts) {
 }
 
 /** The reason of a check that refuses the call, null when it passes. A wrong config refuses it too. */
-function reasonOf(check) {
+async function reasonOf(check) {
   try {
-    return check()
+    return await check()
   } catch (error) {
     if (error instanceof ConfigError) return error.message
     throw error
@@ -84,13 +84,13 @@ function reasonOf(check) {
 }
 
 /** Whether the settings of the checkout can be used. Wrong ones may be corrected without the user. */
-const hasSettings = (checkout, checkouts) => reasonOf(() => void readConfig(checkout, checkouts)) === undefined
+const hasSettings = async (checkout, checkouts) => (await reasonOf(async () => void (await readConfig(checkout, checkouts)))) === undefined
 
-function writesSettings(path) {
+async function writesSettings(path) {
   const file = realPath(path)
   const checkouts = checkoutsOf(project)
   const checkout = holderOf(file, checkouts)
-  return checkout !== undefined && isSettings(file, checkout) && hasSettings(checkout, checkouts)
+  return checkout !== undefined && isSettings(file, checkout) && (await hasSettings(checkout, checkouts))
 }
 
 /**
@@ -110,16 +110,16 @@ function placesOf(command, checkouts) {
   return named.length > 0 ? named : [project]
 }
 
-function commandWritesSettings(command) {
+async function commandWritesSettings(command) {
   if (!WRITES_SETTINGS.test(command)) return false
   const checkouts = checkoutsOf(project)
-  return placesOf(command, checkouts).some((checkout) => hasSettings(checkout, checkouts))
+  return (await Promise.all(placesOf(command, checkouts).map((checkout) => hasSettings(checkout, checkouts)))).includes(true)
 }
 
-function brokenRule(command) {
+async function brokenRule(command) {
   const checkouts = checkoutsOf(project)
   for (const checkout of placesOf(command, checkouts)) {
-    const config = readConfig(checkout, checkouts)
+    const config = await readConfig(checkout, checkouts)
     const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
     if (broken !== undefined && !isCovered(command, config, checkout)) return broken.reason
   }
@@ -149,6 +149,6 @@ function decide(permissionDecision, reason) {
   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...decision } }))
 }
 
-const reason = refusalOf()
+const reason = await refusalOf()
 if (reason !== null) decide('deny', reason)
-else if (asksUser()) decide('ask', SETTINGS)
+else if (await asksUser()) decide('ask', SETTINGS)

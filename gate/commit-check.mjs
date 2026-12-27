@@ -80,7 +80,7 @@ function untested(files, config) {
 }
 
 async function problems() {
-  const config = readConfig(top)
+  const config = await readConfig(top)
   const files = stagedFiles()
   if (!config.judgeInBackground) return [untested(files, config)].filter((problem) => problem !== null)
   // In this order: it waits until the mod knows what the last commands wrote.
