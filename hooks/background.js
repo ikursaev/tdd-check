@@ -61,7 +61,11 @@ export async function runAndJudge($, e, { checkout, settings }, { before, after 
   const hasRun = async () => (await textOf($, e.file_path)) !== before
   if (after === (base ?? '') || !needsModel(settings, e.file_path, base, after)) {
     const answer = await run()
-    if (covered.length > 0 && (await hasRun())) await changeRefusals($, checkout, file, covered, null)
+    if (await hasRun()) {
+      if (covered.length > 0) await changeRefusals($, checkout, file, covered, null)
+      // The text may be one that was refused, left over from one that passed.
+      if ((await refusedText($, checkout, file, after)) !== null) await noteRefusedText($, checkout, await blobOf($, checkout, file, after), null)
+    }
     return answer
   }
   if (!needsModel(settings, e.file_path, before, after)) {

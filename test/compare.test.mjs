@@ -377,6 +377,22 @@ test('a checkout with its git folder elsewhere, like a submodule, is judged too'
   assert.deepEqual(world.judged, ['build/sub/src/a.py', 'build/sub/src/b.py'])
 })
 
+test('a refused text that comes back out of one that passed is refused no more', async () => {
+  const write = async (content) => {
+    const e = { tool: 'Write', file_path: join(main, 'src/b.py'), content, tool_use_id: `t${(count += 1)}` }
+    await handlerOf('Write')($, e, async () => (put('src/b.py', content), { result: 'ok' }))
+    await quiet()
+  }
+  const [base, refused] = ['def b():\n    return 2\n', 'def b():\n    return 3\n']
+  world.verdict = () => '{"kind":"violation","reason":"no test"}'
+  await write(refused)
+  await write(base)
+  world.verdict = () => '{"kind":"pass","reason":""}'
+  await write(`${refused}\n\ndef c():\n    return 4\n`)
+  await write(refused)
+  assert.equal((await bash('git add -A && git commit -qm x')).stderr, '')
+})
+
 test('a command that writes and commits is refused at the commit', async () => {
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
   await quiet()
