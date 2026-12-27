@@ -5,6 +5,7 @@
 // commit stays blocked by commit-check.mjs. Any failure here lets the turn end.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ConfigError } from '../hooks/config.js'
 import { checkoutsOf, hasOwnGate, readConfig } from './project.mjs'
 import { listed, refusalsOf } from './verdicts.mjs'
 
@@ -23,11 +24,20 @@ function markTold(refused) {
   }
 }
 
+/** Whether refusals count in the checkout. They do while its settings are wrong. */
+function countsIn(checkout, checkouts) {
+  try {
+    return readConfig(checkout, checkouts).judgeInBackground
+  } catch (error) {
+    if (error instanceof ConfigError) return true
+    throw error
+  }
+}
+
 if (!payload.stop_hook_active && !hasOwnGate(project)) {
   const agent = payload.agent_id ?? null
   const isOwn = (record) => record.session === payload.session_id && record.agent === agent && !record.told
-  const checkouts = checkoutsOf(project).filter((checkout, _, all) => readConfig(checkout, all).judgeInBackground)
-  const refused = await refusalsOf(checkouts, isOwn)
+  const refused = await refusalsOf(checkoutsOf(project).filter((checkout, _, all) => countsIn(checkout, all)), isOwn)
   if (refused.length > 0) {
     markTold(refused)
     console.error(`TDD check: these writes ran, but are refused. Undo or correct each; no commit passes until then.\n${listed(refused)}`)

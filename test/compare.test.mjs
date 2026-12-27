@@ -337,6 +337,18 @@ test('what a command writes to a worktree is judged by the settings of that work
   assert.deepEqual([running(), running(w)], [[], []])
 })
 
+test('the text rules hold for a worktree that is not compared, by its own folders, from anywhere', async () => {
+  const cases = [['{"folders": ["app"], "judgeInBackground": false}', 'app', /under app\/ with the Edit\/Write/], ['{"folder": []}', 'src', /unknown key "folder"/]]
+  for (const [config, folder, reason] of cases) {
+    put('tdd.config.json', config, w)
+    for (const cwd of [main, other]) {
+      world.cwd = cwd
+      assert.match((await bash(`echo "x = 1" >> ${w}/${folder}/a.py`)).refused, reason)
+      assert.equal((await bash('echo "x = 1" >> src/a.py')).refused, null)
+    }
+  }
+})
+
 test('a command that writes and commits is refused at the commit', async () => {
   assert.match((await bash('echo "x = 1" >> src/a.py; git commit -qam x')).stderr, /also wrote these files[^]*- src\/a\.py/)
   await quiet()

@@ -9,15 +9,34 @@ payload=$(cat) # not $(</dev/stdin), which can't open a socket
 settings=$CLAUDE_PROJECT_DIR/.claude/settings.json
 [[ ! -e $settings || $(<"$settings") != *skills/tdd-check/gate/* ]] || exit 0
 
-# The names in the `folders` of the checkout that the folder $1 is in (readConfig in project.mjs), joined by |. Fails
-# when only Node can read them.
-folder_names() {
-  local top=$1 config text list names
+# The names in the `folders` of every checkout of the project (readConfig in project.mjs), joined by |. Fails when only
+# Node can read them.
+all_names() {
+  local top=$CLAUDE_PROJECT_DIR common line file
   while [[ $top == /* && ! -e $top/.git ]]; do top=${top%/*}; done
-  config=${top:-$1}/tdd.config.json
+  if [[ ! -e $top/.git ]]; then
+    folder_names "$CLAUDE_PROJECT_DIR"
+    return
+  fi
+  common=$top/.git
+  if [[ -f $common ]]; then
+    read -r line <"$common" || return
+    common=${line#gitdir: }
+    [[ $common == /* ]] || common=$top/$common
+    common=${common%/worktrees/*}
+  fi
+  folder_names "${common%/.git}" || return
+  for file in "$common"/worktrees/*/gitdir; do
+    [[ -e $file ]] && read -r line <"$file" || continue
+    [[ $line == /* ]] || line=${file%/gitdir}/$line
+    [[ ! -e ${line%/.git}/tdd.config.json ]] || folder_names "${line%/.git}" || return
+  done
+}
+
+# The names in the `folders` of the checkout $1.
+folder_names() {
+  local config=$1/tdd.config.json text list names
   if [[ ! -e $config ]]; then
-    # A worktree has the settings of the main checkout.
-    [[ ! -f $top/.git ]] || return
     echo 'src|tests'
     return
   fi
@@ -36,10 +55,8 @@ folder_names() {
 }
 
 # Matching a large payload is slower than starting Node.
-cwd='"cwd": ?"([^"\\]+)"'
-if ((${#payload} < 10000)) && [[ $payload =~ $cwd ]] && names=$(folder_names "${BASH_REMATCH[1]}") &&
-  own=$(folder_names "$CLAUDE_PROJECT_DIR"); then
+if ((${#payload} < 10000)) && names=$(all_names); then
   shopt -s nocasematch
-  [[ $payload =~ $names|$own|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
+  [[ $payload =~ ${names//$'\n'/|}|patch|apply|commit|hookspath|hook[.]|restore|(^|[^[:alnum:]_])am([^[:alnum:]_]|$) ]] || exit 0
 fi
 node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" <<<"$payload" || exit 2

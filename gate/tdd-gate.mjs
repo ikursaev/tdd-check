@@ -6,12 +6,13 @@
 // tdd-rules.mjs where the mod doesn't compare what they write. It starts no model. The entries in ../hooks/hooks.json
 // turn any failure of this script into a refusal.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { placesIn } from '../hooks/compare.js'
 import { CONFIG, ConfigError, isChecked } from '../hooks/config.js'
 import { leavesJobs, shellText } from '../hooks/shell-text.js'
 import { commitRefusal } from './commit.mjs'
 import { isCompared } from './compared.mjs'
-import { checkoutsOf, hasOwnGate, holderOf, isInside, readConfig, realPath } from './project.mjs'
+import { checkoutsOf, hasOwnGate, holderOf, readConfig, realPath } from './project.mjs'
 import { forbiddenCommands } from './tdd-rules.mjs'
 
 const NOT_LOADED =
@@ -57,12 +58,10 @@ function leadingFolder(command) {
   return folder?.split('/').includes('..') ? undefined : folder
 }
 
-/** Whether the command runs outside every checkout and doesn't name the project's folder. */
-function runsElsewhere(command) {
+/** Whether the command runs outside every checkout and names none. */
+function runsElsewhere(command, checkouts) {
   const folder = leadingFolder(command)
-  if (folder === undefined) return false
-  const folders = checkoutsOf(project)
-  return !command.includes(basename(folders[0])) && !folders.some((checkout) => isInside(realPath(folder), checkout))
+  return folder !== undefined && placesIn(command, realPath(folder), checkouts).length === 0
 }
 
 /** The reason of a check that refuses the call, null when it passes. A wrong config refuses it too. */
@@ -76,23 +75,24 @@ function reasonOf(check) {
 }
 
 /**
- * Whether the mod tells what this call writes (../hooks/compare.js), so that its text doesn't matter. Not so for what
- * goes on after the call.
+ * Whether the mod tells what this call writes to the checkout (../hooks/compare.js), so that its text doesn't matter.
+ * Not so for what goes on after the call.
  */
-function isCovered(command, config, holder, checkouts) {
-  const isSeen = (checkout) => isCompared(checkout, payload.tool_use_id)
-  if (!config.judgeInBackground || !(holder === undefined ? checkouts.some(isSeen) : isSeen(holder))) return false
-  return !payload.tool_input.run_in_background && !leavesJobs(shellText(command))
-}
+const isCovered = (command, config, checkout) =>
+  config.judgeInBackground &&
+  isCompared(checkout, payload.tool_use_id) &&
+  !payload.tool_input.run_in_background &&
+  !leavesJobs(shellText(command))
 
 function brokenRule(command) {
-  // It may still commit in a checkout, with `git -C`.
-  if (runsElsewhere(command)) return commitRefusal(command, project)
   const checkouts = checkoutsOf(project)
-  const holder = holderOf(realPath(payload.cwd ?? project), checkouts)
-  const config = readConfig(holder ?? project, checkouts)
-  const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
-  if (broken !== undefined && !isCovered(command, config, holder, checkouts)) return broken.reason
+  if (runsElsewhere(command, checkouts)) return commitRefusal(command, project)
+  const named = placesIn(command, realPath(payload.cwd ?? project), checkouts)
+  for (const checkout of named.length > 0 ? named : [project]) {
+    const config = readConfig(checkout, checkouts)
+    const broken = forbiddenCommands(config).find(({ match }) => match.test(command))
+    if (broken !== undefined && !isCovered(command, config, checkout)) return broken.reason
+  }
   return commitRefusal(command, project)
 }
 

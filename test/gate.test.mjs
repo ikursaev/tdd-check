@@ -121,6 +121,13 @@ test('a shell write is refused unless it runs elsewhere', () => {
   assert.notEqual(run(project, `cd ${project} && echo x > src/a.py`), null)
 })
 
+test('a command that starts elsewhere but names a worktree does not run elsewhere', () => {
+  const project = repository()
+  const worktree = join(folder(), 'feature')
+  git(project, 'worktree', 'add', '-q', worktree)
+  assert.match(run(project, `cd ${folder()} && echo x > ${worktree}/src/a.py`), /Edit\/Write/)
+})
+
 test('the shell check before Node lets no broken rule through', () => {
   const project = repository()
   const commands = [
@@ -176,6 +183,12 @@ test('a command that starts outside the project is held to the settings of the p
   const project = repository()
   configure(project, { folders: ['lib'] })
   assert.match(run(project, `echo x > ${project}/lib/a.py`, { cwd: folder() }), /Edit\/Write/)
+})
+
+test('a shell write in a project without git is held to its settings', () => {
+  const project = folder()
+  configure(project, { folders: ['lib'] })
+  assert.match(run(project, 'echo x > lib/a.py'), /Edit\/Write/)
 })
 
 test('a skipped file needs no marker, unless it is excluded', () => {
@@ -409,6 +422,14 @@ test('the end of a turn goes by the settings of the checkout that holds the refu
   assert.doesNotMatch(stderr, /src\/a\.py/)
 })
 
+test('the end of a turn tells of refused writes also while a tdd.config.json is wrong', () => {
+  const project = withRecord('refused')
+  configure(project, { folder: [] })
+  const [status, stderr] = stop(project)
+  assert.equal(status, 2)
+  assert.match(stderr, /- src\/a\.py: no failing test\n$/)
+})
+
 test('the end of a turn waits for a verdict', () => {
   const project = withRecord('pending')
   put(join(project, 'r.json'), { entries: [{ id: 'w1', before: 'A = 1\n', reason: 'no failing test', agent: null, session: 's1' }] })
@@ -419,7 +440,7 @@ test('the end of a turn waits for a verdict', () => {
 test('a write without a verdict or a failure lets the turn end', () => {
   assert.deepEqual(stop(withRecord('pending', { failed: 'x' })), [0, ''])
   const project = withRecord('refused')
-  writeFileSync(join(project, 'tdd.config.json'), '{')
+  writeFileSync(join(project, '.tdd/refused/src/a.py.json'), '{')
   assert.notEqual(stop(project)[0], 2)
 })
 
