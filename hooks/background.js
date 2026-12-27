@@ -3,6 +3,7 @@
 // are pending, and a commit while a refusal stands (gate/verdicts.mjs).
 import { checkoutsOf } from './checkout.js'
 import { amendOutput, askModel, promptFor } from './judge.js'
+import { needsModel } from './needs-model.js'
 import { JUDGE_LIFE, changeRefusals, heldBy, pendingPath, refusalsOf, save } from './records.js'
 import { blobOf, isCommitted, noteRefusedText, refusedText } from './refused-texts.js'
 
@@ -67,17 +68,17 @@ async function standing($, { checkout, settings }, file, before) {
   return { base: before, covered: [] }
 }
 
-/** Runs the write, and has it judged meanwhile where `needsModel(before, after)` says so. */
-export async function runAndJudge($, e, { checkout, settings }, { before, after }, needsModel, run) {
+/** Runs the write, and has it judged meanwhile where that needs the model. */
+export async function runAndJudge($, e, { checkout, settings }, { before, after }, run) {
   const file = e.file_path.slice(checkout.length + 1)
   const { base, covered, reason } = await standing($, { checkout, settings }, file, before)
   const hasRun = async () => (await textOf($, e.file_path)) !== before
-  if (after === (base ?? '') || !needsModel(base, after)) {
+  if (after === (base ?? '') || !needsModel(settings, e.file_path, base, after)) {
     const answer = await run()
     if (covered.length > 0 && (await hasRun())) await changeRefusals($, checkout, file, covered, null)
     return answer
   }
-  if (!needsModel(before, after)) {
+  if (!needsModel(settings, e.file_path, before, after)) {
     // Harmless in itself, but what was refused is still in the text.
     const answer = await run()
     if (await hasRun()) await noteRefusedText($, checkout, await blobOf($, checkout, file, after), { before: base, reason })

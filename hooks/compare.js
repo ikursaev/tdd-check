@@ -16,6 +16,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf } from './checkout.js'
 import { isChecked } from './config.js'
+import { needsModel } from './needs-model.js'
 import { testCommand, withContext } from './new-tests.js'
 import { leavesJobs, shellText } from './shell-text.js'
 
@@ -202,7 +203,7 @@ const tooMany = (count, most) =>
  * Has judged what a command changed in a checkout since `before`. Returns { writes }, or { reason } when it can't be.
  * `call` is { id, agentId, at, command }, without the command when it ran long ago.
  */
-async function judgeChanges($, call, settings, needsModel, checkout, before) {
+async function judgeChanges($, call, settings, checkout, before) {
   const { id, agentId, at } = call
   const after = (await snapshot($, id, settings.folders, '', [checkout])).get(checkout)
   const changes = []
@@ -219,11 +220,11 @@ async function judgeChanges($, call, settings, needsModel, checkout, before) {
     if (texts.after.length > LONGEST) return { reason: `it wrote ${change.file}, which is too long to be judged. Undo that, or ask the user to add the file to skip.files in tdd.config.json` }
     writes.push({ ...change, texts, path: `${checkout}/${change.file}` })
   }
-  const asked = writes.filter(({ path, texts }) => needsModel(path)(texts.before, texts.after)).length
+  const asked = writes.filter(({ path, texts }) => needsModel(settings, path, texts.before, texts.after)).length
   if (asked > MOST_JUDGED) return { reason: tooMany(asked, MOST_JUDGED) }
   for (const [index, { file, now, path, texts }] of writes.entries()) {
     const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
-    await runAndJudge($, write, { checkout, settings }, texts, needsModel(path), async () => null)
+    await runAndJudge($, write, { checkout, settings }, texts, async () => null)
     await noteWrite($, checkout, file, now)
   }
   return { writes }
@@ -247,10 +248,10 @@ async function goOn($, checkout, id, { reason, ...record }) {
  * Finds what the command changed in a checkout, has it judged and runs its new tests. Where that fails, the record
  * stays. Returns what to tell the agent.
  */
-async function settle($, call, settings, needsModel, checkout, record) {
+async function settle($, call, settings, checkout, record) {
   const path = `${checkout}/.tdd/running/${call.id}.json`
   try {
-    const { reason, writes } = await judgeChanges($, call, settings, needsModel, checkout, record)
+    const { reason, writes } = await judgeChanges($, call, settings, checkout, record)
     if (reason === undefined) {
       await (record.goesOn ? goOn($, checkout, call.id, record) : forget($, checkout, call.id))
       return await testCommand($, call, { checkout, settings }, writes)
@@ -282,7 +283,7 @@ async function stateBefore($, id, settings, places, at, session) {
 }
 
 /** What to do once the command has given its answer, or none when it failed. Returns what to tell its agent. */
-async function finish($, call, settings, needsModel, states, answer) {
+async function finish($, call, settings, states, answer) {
   const places = [...states.keys()]
   if (answer?.deny) {
     await forgetAll($, places, call.id)
@@ -295,15 +296,15 @@ async function finish($, call, settings, needsModel, states, answer) {
   const ended = String(await $.clock.now())
   await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${call.id}.done`, ended).catch(() => {})))
   const goesOn = leavesJobs(shellText(call.command))
-  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, needsModel, checkout, { ...record, goesOn })))
+  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, checkout, { ...record, goesOn })))
   return told.flat()
 }
 
 /**
  * Runs the command, has judged what it wrote and runs its new tests. All of it belongs to the call: another call that
- * waited for it would run out of the time that a hook has. `needsModel(path)(before, after)` is that of a write.
+ * waited for it would run out of the time that a hook has.
  */
-export async function runCompared($, e, settings, needsModel, run) {
+export async function runCompared($, e, settings, run) {
   const id = e.tool_use_id
   if (!/^[\w-]+$/.test(id ?? '')) return run()
   const places = placesIn(e.command, await $.session.cwd(), await checkoutsOf($))
@@ -318,7 +319,7 @@ export async function runCompared($, e, settings, needsModel, run) {
     try {
       answer = await run()
     } finally {
-      told = await finish($, call, settings, needsModel, states, answer)
+      told = await finish($, call, settings, states, answer)
     }
     return withContext(answer, told)
   } finally {
@@ -327,7 +328,7 @@ export async function runCompared($, e, settings, needsModel, run) {
 }
 
 /** Has judged what commands wrote whose comparison failed or whose session ended before it. */
-export async function compareLeft($, settings, needsModel) {
+export async function compareLeft($, settings) {
   const [now, session] = [await $.clock.now(), await $.session.id()]
   for (const checkout of await checkoutsOf($)) {
     const folder = `${checkout}/.tdd/running`
@@ -340,7 +341,7 @@ export async function compareLeft($, settings, needsModel) {
       const isOver = ended === null ? isPast : now - ended > COMPARE_LIFE
       if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
       const left = { ...record, goesOn: record.goesOn && !isPast }
-      for (const text of await settle($, { id, at: record.at }, settings, needsModel, checkout, left)) {
+      for (const text of await settle($, { id, at: record.at }, settings, checkout, left)) {
         await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }).catch(() => {})
       }
     }

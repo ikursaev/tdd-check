@@ -8,10 +8,8 @@ import { checkoutOf, settingsOf } from './checkout.js'
 import { compareLeft, noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits } from './config.js'
 import { askModel, promptFor } from './judge.js'
-import { TEST_FILE as JAVASCRIPT_TEST } from './javascript.js'
-import { isMechanicalEdit } from './mechanical.js'
-import { countAdded, testWrite } from './new-tests.js'
-import { codeLines } from './python.js'
+import { needsModel } from './needs-model.js'
+import { testWrite } from './new-tests.js'
 
 const AGAIN = 'Send the same call again; if that fails too, stop and report it.'
 const UNMATCHED =
@@ -30,20 +28,6 @@ function textAfter(e, before) {
   return parts.join(toLF(e.new_string))
 }
 
-function addsOneTest(path, before, after) {
-  // `test(` can be any function in other files.
-  if (JAVASCRIPT_TEST.test(path)) return countAdded(path, before, after) === 1
-  if (!path.endsWith('.py')) return false
-  const count = (lines) => lines.filter((line) => /^\s*def test_/.test(line)).length
-  const old = codeLines(before)
-  const now = codeLines(after)
-  return old !== null && now !== null && count(now) - count(old) === 1
-}
-
-/** Whether the model judges a change. With `fastPath`, one that adds a single test passes without it. */
-const needsModel = ({ fastPath }) => (path) => (before, after) =>
-  !isMechanicalEdit(path, before ?? '', after) && !(fastPath && addsOneTest(path, before ?? '', after))
-
 /** The folder ignores itself, so the project's own .gitignore needs no entry. */
 async function leaveMarker($, e, checkout) {
   const ignore = `${checkout}/.tdd/.gitignore`
@@ -53,7 +37,7 @@ async function leaveMarker($, e, checkout) {
 
 /** Judges the write, then runs it when it passes. */
 async function judgeAndRun($, e, { checkout, settings }, { before, after }, run) {
-  if (needsModel(settings)(e.file_path)(before, after)) {
+  if (needsModel(settings, e.file_path, before, after)) {
     const call = { id: e.tool_use_id, file: e.file_path, agent: e.agentId, checkout }
     const { kind, reason } = await askModel($, call, { ...settings, prompt: await promptFor($, e, settings, before, after) })
     if (kind !== 'pass') return kind === 'unjudged' ? failed(reason) : denied(reason)
@@ -75,7 +59,7 @@ async function checkWrite($, e, next, place) {
   }
   try {
     if (!place.settings.judgeInBackground) return await judgeAndRun($, e, place, texts, run)
-    return await runAndJudge($, e, place, texts, needsModel(place.settings)(e.file_path), run)
+    return await runAndJudge($, e, place, texts, run)
   } catch (error) {
     if (hasRun) throw error
     return failed(error?.message ?? error)
@@ -96,7 +80,7 @@ async function onWrite($, e, next) {
 
 /** Before a commit. The gate and the git hook wait for the verdicts and refuse the commit without them. */
 async function judgeLeft($, settings) {
-  if (settings.judgeInBackground) await compareLeft($, settings, needsModel(settings))
+  if (settings.judgeInBackground) await compareLeft($, settings)
   if (settings.judgeInBackground) await adoptOrphans($)
 }
 
@@ -105,7 +89,7 @@ async function onCommand($, e, next) {
   const settings = await settingsOf($).catch(() => null)
   if (settings !== null && commits(e.command)) await judgeLeft($, settings).catch(() => {})
   if (settings === null || !settings.judgeInBackground) return next(e)
-  return runCompared($, e, settings, needsModel(settings), async () => next(e))
+  return runCompared($, e, settings, async () => next(e))
 }
 
 export function register(on) {
