@@ -47,7 +47,7 @@ To remove it, uninstall the plugin. The commit check then does nothing any more;
 |---|---|
 | Write or Edit in a checked folder | Needs a failing test. Judged by the model, see [Verdicts](#verdicts). |
 | Same, Python, JavaScript or TypeScript: only imports, comments or deletions | Passes without the model. In a file with JSX: only the imports and comments at its top. With `fastPath`, one new test passes too. |
-| Any of these that adds a test, see [Test runners](#test-runners) | The new test runs at once; the agent sees the result. After a shell command it comes a moment later (the next call waits for it), and not when the command ran tests itself. If it fails, it runs again after each change until it passes, see [Test runners](#test-runners). |
+| Any of these that adds a test, see [Test runners](#test-runners) | The new test runs at once; the agent sees the result. Not after a shell command that ran tests itself. If it fails, it runs again after each change until it passes, see [Test runners](#test-runners). |
 | Shell command | Runs. The files it changed in checked folders are judged like a write, see [Shell commands](#shell-commands). |
 | `git commit` | See [Commits](#commits). |
 
@@ -67,7 +67,7 @@ A write runs at once and is judged meanwhile, usually within 5 seconds. If it is
 With `judgeInBackground: false`, each write waits for its verdict and a refused one never runs.
 
 ## Shell commands
-The mod compares the checked folders before and after each command, so what a command's text says doesn't matter. It adds about 0.04 seconds per command with 6,000 checked files; the second look happens while the agent goes on.
+The mod compares the checked folders before and after each command, so what a command's text says doesn't matter. The agent gets the command's answer once its changes are found and its new tests have run; the model judges them while it goes on. The comparison takes about 0.2 seconds per command with 6,000 checked files, and 0.4 when the command changed one.
 
 - **Judged:** each file with a new text. Not deleted or moved files, texts that come from a commit, a merge or the stash, the agent's own edits meanwhile, and binary files.
 - **Many files:** when more than 10 need the model, none is judged. Their commit is refused until the command is undone or done in smaller steps.

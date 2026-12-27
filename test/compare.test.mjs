@@ -101,7 +101,7 @@ function gate(command, tool_use_id) {
 }
 
 let count = 0
-/** Runs a command as Claude would. `during` runs beside it. Returns { refused, stderr, status }. */
+/** Runs a command as Claude would. `during` runs beside it. Returns { refused, stderr, status, context }. */
 async function bash(command, { during = async () => {}, result, ...more } = {}) {
   const tool_use_id = `t${(count += 1)}`
   const outcome = { refused: null }
@@ -113,8 +113,9 @@ async function bash(command, { during = async () => {}, result, ...more } = {}) 
     Object.assign(outcome, await run)
     return { result: result ?? {} }
   }
-  await handlerOf('Bash')($, { tool: 'Bash', command, tool_use_id, ...more }, next)
-  return outcome
+  const { context = [] } = await handlerOf('Bash')($, { tool: 'Bash', command, tool_use_id, ...more }, next)
+  world.told.push(...context)
+  return { ...outcome, context }
 }
 
 async function edit(file, old_string, new_string) {
@@ -179,25 +180,23 @@ judges({
   'an import taken out': ["sed -i '/^import/d' src/a.py", [], () => put('src/a.py', 'import os\n\n\ndef a():\n    return 1\n')],
 })
 
-test('the command answers before its changes are looked for, and the next call waits for them', async () => {
-  await bash('true')
+test('a command answers once its changes are found and its new tests have run, and says how they ended', async () => {
+  configure({ newTests: { command: 'sleep 0.3; echo ran #' } })
+  const { context } = await bash("printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py")
+  assert.deepEqual([context, running()], [['TDD check ran test_new (exit 0):\nran'], []])
+  configure()
+})
+
+test('a write of another agent does not wait for the tests of a command', { timeout: 10_000 }, async () => {
+  configure({ newTests: { command: 'until [ -e build/x/go ]; do sleep 0.02; done; echo ran #' } })
+  const command = bash("printf '\\ndef test_new():\\n    assert False\\n' >> tests/test_a.py")
+  while (world.judged.length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+  await edit('src/b.py', 'return 2', 'return 8')
+  put('build/x/go', '')
+  assert.equal((await command).context.length, 1)
   await quiet()
-  let release
-  const held = new Promise((resolve) => (release = resolve))
-  let snapshots = 0
-  world.beforeRun = async (argv) => {
-    if (argv.includes('src tests') && argv[2].includes('write-tree') && (snapshots += 1) === 2) await held
-  }
-  await bash('echo "x = 1" >> src/a.py')
-  assert.deepEqual([world.judged, running().length], [[], 3])
-  let isNext = false
-  const next = edit('src/b.py', 'return 2', 'return 8').then(() => (isNext = true))
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  assert.equal(isNext, false)
-  release()
-  await next
-  await quiet()
-  assert.deepEqual(world.judged.sort(), ['src/a.py', 'src/b.py'])
+  assert.deepEqual(world.judged.sort(), ['src/b.py', 'tests/test_a.py'])
+  configure()
 })
 
 test('a refused write holds the commit back until it is undone', async () => {

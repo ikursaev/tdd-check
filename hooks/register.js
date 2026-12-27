@@ -5,7 +5,7 @@
 // judges a write before it runs, or in the background while the agent goes on (background.js).
 import { adoptOrphans, runAndJudge } from './background.js'
 import { checkoutOf, settingsOf } from './checkout.js'
-import { compareLeft, compared, noteWrite, runCompared } from './compare.js'
+import { compareLeft, noteWrite, runCompared } from './compare.js'
 import { ConfigError, commits } from './config.js'
 import { askModel, promptFor } from './judge.js'
 import { TEST_FILE as JAVASCRIPT_TEST } from './javascript.js'
@@ -91,7 +91,6 @@ async function onWrite($, e, next) {
     throw error
   }
   if (place === null) return next(e)
-  await compared()
   return checkWrite($, e, next, place)
 }
 
@@ -102,7 +101,6 @@ async function judgeLeft($, settings) {
 }
 
 async function onCommand($, e, next) {
-  await compared()
   // Whatever goes wrong here, the gate decides.
   const settings = await settingsOf($).catch(() => null)
   if (settings !== null && commits(e.command)) await judgeLeft($, settings).catch(() => {})

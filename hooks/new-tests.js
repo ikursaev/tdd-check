@@ -100,29 +100,32 @@ async function report($, { file, names, reruns }, agentId, checkout, newTests) {
   }
 }
 
-/** Runs the tests that are due after the changes of a call, and has `tell` pass each result to its agent. */
-async function runDue($, { id, agentId }, { checkout, settings }, changes, tell) {
+/** Runs the tests that are due after the changes of a call. Returns what to tell its agent. */
+async function runDue($, { id, agentId }, { checkout, settings }, changes) {
+  const results = []
   for (const due of await dueTests($, changes, agentId, checkout)) {
     const text = await report($, due, agentId, checkout, settings.newTests)
     if (text === null) continue
     amendOutput(id, (output) => `${output}\n${text}`)
-    await tell(text)
+    results.push(text)
   }
+  return results
 }
 
-/** Runs the tests that are due after a shell command, unless it ran tests itself. `writes` are its { path, texts }. */
+/**
+ * Runs the tests that are due after a shell command, unless it ran tests itself. `writes` are its { path, texts }.
+ * Returns what to tell its agent.
+ */
 export async function testCommand($, { id, agentId, command }, place, writes) {
-  if (!place.settings.newTests.run || command === undefined || runsTests(command)) return
-  await runDue($, { id, agentId }, place, writes, async (text) => {
-    const message = { type: 'user', content: [{ type: 'text', text }] }
-    await $.session.append({ ...(agentId && { agentId }), message }).catch(() => {})
-  })
+  if (!place.settings.newTests.run || command === undefined || runsTests(command)) return []
+  return runDue($, { id, agentId }, place, writes)
 }
 
 /** The answer to the write, with the results of the tests that are due after it. */
 export async function testWrite($, { tool_use_id: id, agentId, file_path: path }, place, texts, answer) {
   if (!place.settings.newTests.run || answer.deny || answer.isError) return answer
-  const context = [...(answer.context ?? [])]
-  await runDue($, { id, agentId }, place, [{ path, texts }], (text) => context.push(text))
-  return context.length > 0 ? { ...answer, context } : answer
+  return withContext(answer, await runDue($, { id, agentId }, place, [{ path, texts }]))
 }
+
+/** The answer to a call, with more for its agent to read. */
+export const withContext = (answer, texts) => (texts.length > 0 ? { ...answer, context: [...(answer.context ?? []), ...texts] } : answer)

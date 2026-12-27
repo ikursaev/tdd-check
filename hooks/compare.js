@@ -2,7 +2,7 @@
 // other write. The command's text decides only which checkouts are compared.
 //
 // A snapshot is a git tree of the checked folders, made with an index and an object store of the check's own. The one
-// after the command is taken while the agent goes on; the mod's next call waits for it. In <checkout>/.tdd:
+// after the command is taken before the agent gets its answer; the model judges while it goes on. In <checkout>/.tdd:
 //
 //   compare/           the index and the objects
 //   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command. The gate leaves out its
@@ -16,7 +16,7 @@
 import { runAndJudge } from './background.js'
 import { checkoutsOf } from './checkout.js'
 import { isChecked } from './config.js'
-import { testCommand } from './new-tests.js'
+import { testCommand, withContext } from './new-tests.js'
 
 const MOST_JUDGED = 10
 const MOST_READ = 100
@@ -198,8 +198,8 @@ const tooMany = (count, most) =>
   `it changed ${count} files in the checked folders, and at most ${most} are judged for one command. Undo it, or go in smaller steps with a commit after each`
 
 /**
- * Has judged what a command changed in a checkout since `before`. Returns why it can't be, or null. `call` is
- * { id, agentId, at, command }, without the command when it ran long ago.
+ * Has judged what a command changed in a checkout since `before`. Returns { writes }, or { reason } when it can't be.
+ * `call` is { id, agentId, at, command }, without the command when it ran long ago.
  */
 async function judgeChanges($, call, settings, needsModel, checkout, before) {
   const { id, agentId, at } = call
@@ -209,26 +209,23 @@ async function judgeChanges($, call, settings, needsModel, checkout, before) {
     const left = await unseen($, checkout, change, at)
     if (left !== null) changes.push(left)
   }
-  if (changes.length > MOST_READ) return tooMany(changes.length, MOST_JUDGED)
+  if (changes.length > MOST_READ) return { reason: tooMany(changes.length, MOST_JUDGED) }
   const writes = []
   for (const change of changes) {
     const texts = await textsOf($, checkout, id, change)
     // Pictures and the like.
     if (texts.after.includes('\0')) continue
-    if (texts.after.length > LONGEST) return `it wrote ${change.file}, which is too long to be judged. Undo that, or ask the user to add the file to skip.files in tdd.config.json`
+    if (texts.after.length > LONGEST) return { reason: `it wrote ${change.file}, which is too long to be judged. Undo that, or ask the user to add the file to skip.files in tdd.config.json` }
     writes.push({ ...change, texts, path: `${checkout}/${change.file}` })
   }
   const asked = writes.filter(({ path, texts }) => needsModel(path)(texts.before, texts.after)).length
-  if (asked > MOST_JUDGED) return tooMany(asked, MOST_JUDGED)
-  // The judge must see how the tests of earlier commands ended.
-  if (asked > 0) await Promise.all(testing)
+  if (asked > MOST_JUDGED) return { reason: tooMany(asked, MOST_JUDGED) }
   for (const [index, { file, now, path, texts }] of writes.entries()) {
     const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
     await runAndJudge($, write, { checkout, settings }, texts, needsModel(path), async () => null)
     await noteWrite($, checkout, file, now)
   }
-  inBackground($, testCommand($, call, { checkout, settings }, writes), testing)
-  return null
+  return { writes }
 }
 
 async function forget($, checkout, id) {
@@ -238,48 +235,27 @@ async function forget($, checkout, id) {
   }
 }
 
-async function warn($, { agentId }, text) {
-  const message = { type: 'user', content: [{ type: 'text', text: `TDD check: ${text}` }] }
-  await $.session.append({ ...(agentId && { agentId }), message }).catch(() => {})
-}
-
-/** Finds and has judged what the command changed in a checkout. Where that fails, the record stays. */
+/**
+ * Finds what the command changed in a checkout, has it judged and runs its new tests. Where that fails, the record
+ * stays. Returns what to tell the agent.
+ */
 async function settle($, call, settings, needsModel, checkout, record) {
   const path = `${checkout}/.tdd/running/${call.id}.json`
   try {
-    const reason = await judgeChanges($, call, settings, needsModel, checkout, record)
-    if (reason === null) return await forget($, checkout, call.id)
+    const { reason, writes } = await judgeChanges($, call, settings, needsModel, checkout, record)
+    if (reason === undefined) {
+      await forget($, checkout, call.id)
+      return await testCommand($, call, { checkout, settings }, writes)
+    }
     await $.fs.write(path, JSON.stringify({ ...record, reason }))
-    if (record.reason !== reason) await warn($, call, `your shell command is refused: ${reason}. No commit with these files passes until then.`)
+    return record.reason === reason ? [] : [`TDD check: your shell command is refused: ${reason}. No commit with these files passes until then.`]
   } catch (error) {
-    await warn($, call, `what your shell command wrote could not be told (${error?.message ?? error}). A \`git commit\` tries again.`)
+    return [`TDD check: what your shell command wrote could not be told (${error?.message ?? error}). A \`git commit\` tries again.`]
   }
 }
 
-// The commands of this session that run or are being compared, the work of comparing, and the runs of new tests.
+// The commands of this session that run or are being compared.
 const live = new Set()
-const comparing = new Set()
-const testing = new Set()
-
-/** Resolves once the changes of the commands that have ended are found and their new tests have run. */
-export async function compared() {
-  await Promise.all(comparing)
-  await Promise.all(testing)
-}
-
-/** Keeps the work in `group` until it is over. */
-function inBackground($, work, group, id) {
-  const all = work.catch(() => {}).then(() => {
-    live.delete(id)
-    group.delete(all)
-  })
-  group.add(all)
-  $.session.waitUntil(all, { label: 'TDD comparison' })
-}
-
-async function settleAll($, call, settings, needsModel, states) {
-  await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, needsModel, checkout, record)))
-}
 
 async function forgetAll($, places, id) {
   await Promise.all(places.map((checkout) => forget($, checkout, id)))
@@ -297,33 +273,46 @@ async function stateBefore($, id, settings, places, at, session) {
   }
 }
 
-/** Runs the command and has judged what it wrote. `needsModel(path)(before, after)` is that of a write. */
+/** What to do once the command has given its answer, or none when it failed. Returns what to tell its agent. */
+async function finish($, call, settings, needsModel, states, answer) {
+  const places = [...states.keys()]
+  if (answer?.deny) {
+    await forgetAll($, places, call.id)
+    return []
+  }
+  // It goes on in the background: the next commit has judged what it wrote until then.
+  if (answer?.result?.backgroundTaskId) return []
+  const ended = String(await $.clock.now())
+  await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${call.id}.done`, ended).catch(() => {})))
+  const told = await Promise.all([...states].map(([checkout, record]) => settle($, call, settings, needsModel, checkout, record)))
+  return told.flat()
+}
+
+/**
+ * Runs the command, has judged what it wrote and runs its new tests. All of it belongs to the call: another call that
+ * waited for it would run out of the time that a hook has. `needsModel(path)(before, after)` is that of a write.
+ */
 export async function runCompared($, e, settings, needsModel, run) {
   const id = e.tool_use_id
   if (!/^[\w-]+$/.test(id ?? '')) return run()
   const places = placesIn(e.command, await $.session.cwd(), await checkoutsOf($))
   const [at, session] = [await $.clock.now(), await $.session.id()]
   live.add(id)
-  const states = await stateBefore($, id, settings, places, at, session)
-  if (states === null) {
-    live.delete(id)
-    return run()
-  }
-  let answer
   try {
-    answer = await run()
-  } finally {
+    const states = await stateBefore($, id, settings, places, at, session)
+    if (states === null) return await run()
     const call = { id, agentId: e.agentId, at, command: e.command }
-    if (answer?.deny) inBackground($, forgetAll($, places, id), comparing, id)
-    // It goes on in the background: the next commit has judged what it wrote until then.
-    else if (answer?.result?.backgroundTaskId) live.delete(id)
-    else {
-      const ended = String(await $.clock.now())
-      await Promise.all(places.map((checkout) => $.fs.write(`${checkout}/.tdd/running/${id}.done`, ended).catch(() => {})))
-      inBackground($, settleAll($, call, settings, needsModel, states), comparing, id)
+    let answer
+    let told
+    try {
+      answer = await run()
+    } finally {
+      told = await finish($, call, settings, needsModel, states, answer)
     }
+    return withContext(answer, told)
+  } finally {
+    live.delete(id)
   }
-  return answer
 }
 
 /** Has judged what commands wrote whose comparison failed or whose session ended before it. */
@@ -338,7 +327,9 @@ export async function compareLeft($, settings, needsModel) {
       const ended = names.includes(`${id}.done`) ? Number(await $.fs.read(`${folder}/${id}.done`)) : null
       const isOver = ended === null ? now - record.at > COMMAND_LIFE : now - ended > COMPARE_LIFE
       if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
-      await settle($, { id, at: record.at }, settings, needsModel, checkout, record)
+      for (const text of await settle($, { id, at: record.at }, settings, needsModel, checkout, record)) {
+        await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }).catch(() => {})
+      }
     }
   }
 }
