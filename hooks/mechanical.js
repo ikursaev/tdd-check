@@ -33,27 +33,23 @@ const isSubsequence = (part, whole) => {
   return at === part.length
 }
 
-/** Whether a new import could change what the code already there does. */
-function rebinds(before, after, { BUILTINS, definitionOf }) {
-  for (const [name, origins] of after.origins) {
+const uses = (code, name) => new RegExp(`(?<![\\w$])${name.replaceAll('$', '\\$')}(?![\\w$])`).test(code)
+
+/** Whether a new import could change what the code already there does: it gives another meaning to a name used in it. */
+function rebinds(before, after, rest) {
+  const code = `${after.code.join('\n')}\n${rest}`
+  return [...after.origins].some(([name, origins]) => {
     const old = before.origins.get(name)
-    if (old) {
-      if (origins.some((origin) => !old.includes(origin))) return true
-    } else if (BUILTINS.has(name)) return true
-    else {
-      const defines = definitionOf(name)
-      if (after.code.some((line) => defines.test(line))) return true
-    }
-  }
-  return false
+    return old ? origins.some((origin) => !old.includes(origin)) : uses(code, name)
+  })
 }
 
-/** As isMechanicalEdit, or null when one of the texts can't be read safely. */
-function isMechanical(before, after, language) {
+/** As isMechanicalEdit, or null when one of the texts can't be read safely. `rest` is code that follows on both. */
+function isMechanical(before, after, language, rest = '') {
   const old = splitImports(before, language)
   const now = splitImports(after, language)
   if (old === null || now === null) return null
-  return isSubsequence(now.code, old.code) && !rebinds(old, now, language)
+  return isSubsequence(now.code, old.code) && !rebinds(old, now, rest)
 }
 
 /** True only when `after` is `before` with lines deleted, imports changed or comments changed. */
@@ -64,5 +60,5 @@ export function isMechanicalEdit(path, before, after) {
   if (answer !== null) return answer
   // With JSX the whole can't be read, but its imports can.
   const [old, now] = [before, after].map(javascript.splitHead)
-  return old.rest === now.rest && (isMechanical(old.head, now.head, javascript) ?? false)
+  return old.rest === now.rest && (isMechanical(old.head, now.head, javascript, now.rest) ?? false)
 }

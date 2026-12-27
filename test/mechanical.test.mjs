@@ -27,6 +27,7 @@ const PASSES = {
   unchanged: BASE,
   'deleted lines': edit('    if x > LIMIT:\n        return f(x)\n', ''),
   'added import': edit('import os\n', 'import os\nimport sys\n'),
+  "import of a builtin's name that no code uses": edit('import os\n', 'import os\nfrom b import len\n'),
   'added name in parentheses': edit('    g,\n', '    g,\n    h as i,\n'),
   'import inside a function': edit('    """Doc."""\n', '    """Doc."""\n    from b import c\n'),
   'removed import': edit('import os\n', ''),
@@ -42,7 +43,6 @@ const NEEDS_JUDGMENT = {
   docstring: edit('Doc.', 'Other.'),
   'import swapped to another module': edit('from a import (', 'from b import ('),
   'alias swapped': edit('    g,\n', '    g as f,\n'),
-  "import takes a builtin's name": edit('import os\n', 'import os\nfrom b import len\n'),
   "import takes a function's name": edit('import os\n', 'import os\nfrom b import run\n'),
   "import takes a constant's name": edit('import os\n', 'import os\nfrom b import LIMIT\n'),
   'star import': edit('import os\n', 'import os\nfrom b import *\n'),
@@ -59,6 +59,13 @@ for (const [name, after] of Object.entries(PASSES)) {
 for (const [name, after] of Object.entries(NEEDS_JUDGMENT)) {
   test(`needs judgment: ${name}`, () => assert.equal(isMechanicalEdit('src/a.py', BASE, after), false))
 }
+
+test('an import of a name that the code already uses needs judgment', () => {
+  const python = 'def f(x):\n    raise ValueError(x)\n'
+  assert.equal(isMechanicalEdit('src/a.py', python, `from b import ValueError\n${python}`), false)
+  const typescript = 'export const f = () => new Uint8Array(3)\n'
+  assert.equal(isMechanicalEdit('src/a.ts', typescript, `import { Uint8Array } from './b'\n${typescript}`), false)
+})
 
 test('removing a comment that tools read needs judgment', () => {
   assert.equal(isMechanicalEdit('src/a.py', 'x = f()  # type: ignore\n', 'x = f()\n'), false)

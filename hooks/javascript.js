@@ -9,18 +9,6 @@ export const TEST_FILE = /(?:\.(?:test|spec)|(?:^|\/)__tests__\/.*)\.[cm]?[jt]sx
 const DIRECTIVE =
   /^\/[/*][/*\s]*(?:<reference|[@#]__|[@#]\s*source|@ts-|@jsx|@vite|@jest-|@vitest-|@babel|webpack|turbopack|eslint|oxlint|biome-|prettier-|tslint:|deno-|dprint-|istanbul|[cv]8 |node:coverage|global\s|globals\s|exported\s)/
 const NEWLINE_IN_STRING = '\u0001'
-// An import that takes over one of these names changes what the existing code calls.
-export const BUILTINS = new Set(
-  ('AbortController AbortSignal Array ArrayBuffer Atomics BigInt Blob Boolean Buffer DataView Date Document Element Error ' +
-    'Event EventTarget File FileReader FinalizationRegistry FormData Function Headers Image Infinity Intl Iterator JSON Map ' +
-    'Math MutationObserver NaN Node Notification Number Object Option Promise Proxy RangeError Reflect RegExp Request ' +
-    'Response Set String Symbol SyntaxError Text TextDecoder TextEncoder TypeError URL URLSearchParams WeakMap WeakRef ' +
-    'WeakSet WebSocket Worker XMLHttpRequest alert atob btoa clearImmediate clearInterval clearTimeout confirm console ' +
-    'crypto decodeURI decodeURIComponent document encodeURI encodeURIComponent eval exports fetch global globalThis history ' +
-    'isFinite isNaN localStorage location module name navigator parseFloat parseInt performance process prompt ' +
-    'queueMicrotask require requestAnimationFrame screen self sessionStorage setImmediate setInterval setTimeout ' +
-    'structuredClone undefined window').split(' '),
-)
 // A slash after one of these words starts a regular expression.
 const BEFORE_REGEX = /(?:^|[^\w$.])(?:await|case|delete|do|else|in|instanceof|new|of|return|throw|typeof|void|yield)$/
 
@@ -145,12 +133,6 @@ export function boundNames(statement) {
   if (others === null) return null
   const names = [...(own ? [[own, `${module}:default`]] : []), ...(all ? [[all, `${module}:*`]] : []), ...others]
   return names.length > 0 ? names : null
-}
-
-/** What matches a line that gives the name a value. */
-export const definitionOf = (name) => {
-  const word = name.replaceAll('$', '\\$')
-  return new RegExp(`\\b(?:function\\*?|class|enum|namespace|const|let|var)\\s+${word}(?![\\w$])|(?:^|[\\s,;({])${word}\\s*=(?![=>])`)
 }
 
 /** Splits a text into the comments and imports it starts with and the rest. */

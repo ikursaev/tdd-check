@@ -3,13 +3,6 @@
 // Comments a tool reads change what a check does, so they count as code.
 const DIRECTIVE = /^#(?:!|\s*(?:type:|noqa|pragma|mypy:|ruff:|fmt:|isort:|pylint|pyright|nosec|-\*-|coding[:=]))/i
 const NEWLINE_IN_STRING = '\u0001'
-// An import that takes over one of these names changes what the existing code calls.
-export const BUILTINS = new Set(
-  ('abs aiter all anext any ascii bin bool bytearray bytes callable chr classmethod compile complex delattr dict dir ' +
-    'divmod enumerate eval exec filter float format frozenset getattr globals hasattr hash hex id input int ' +
-    'isinstance issubclass iter len list locals map max memoryview min next object oct open ord pow print property ' +
-    'range repr reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip').split(' '),
-)
 
 /** The end of the string literal whose opening quote is at `at`, or -1 when it isn't certain. */
 function stringEnd(text, at, isFormat) {
@@ -76,9 +69,6 @@ export function boundNames(statement) {
 /** The first line of an import that goes on, up to a line with IMPORT_END. */
 export const IMPORT_START = /^\s*from\s.*\([^)]*$/
 export const IMPORT_END = ')'
-
-/** What matches a line that gives the name a value. */
-export const definitionOf = (name) => new RegExp(`(?:\\b(?:def|class)\\s+${name}\\b|(?:^|[\\s,;(])${name}\\s*(?::[^=]*)?=(?!=))`)
 
 /** Whether pytest takes the file for a test file by its name. */
 export const TEST_FILE = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/

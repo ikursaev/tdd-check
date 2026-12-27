@@ -50,7 +50,6 @@ const NEEDS_JUDGMENT = {
   'import swapped to another module': edit("from './a'", "from './b'"),
   'alias swapped': edit('  g,\n', '  g as f,\n'),
   'default import swapped to a named one': edit('import fs from', 'import { fs } from'),
-  "import takes a global's name": edit("import fs from 'node:fs'\n", "import fs from 'node:fs'\nimport { fetch } from 'undici'\n"),
   "import takes a constant's name": edit("import fs from 'node:fs'\n", "import fs from 'node:fs'\nimport { LIMIT } from './b'\n"),
   'import for its effects': edit("import fs from 'node:fs'\n", "import fs from 'node:fs'\nimport './setup'\n"),
   'require that is called': edit("require('./h')\n", "require('./h')\nconst n = require('n')(1)\n"),
@@ -81,7 +80,7 @@ test('with JSX, only changes to the imports at the top pass', () => {
   const passes = (after) => isMechanicalEdit('src/page.tsx', page, after)
   assert.equal(passes(page.replace("'react'\n", "'react'\nimport {\n  A,\n} from './a'\n")), true)
   assert.equal(passes(page.replace('// Page', '// The page')), true)
-  assert.equal(passes(page.replace("'react'\n", "'react'\nimport { fetch } from './a'\n")), false)
+  assert.equal(passes(page.replace("'react'\n", "'react'\nimport { Page } from './a'\n")), false)
   assert.equal(passes(page.replace("'react'\n", "'react'\nrun()\n")), false)
   assert.equal(passes(page.replace('// go', '// stay')), false)
   assert.equal(passes(page.replace('// go', '')), false)
