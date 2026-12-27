@@ -54,7 +54,7 @@ function isMechanical(before, after, language, rest = '') {
 
 /** True only when `after` is `before` with lines deleted, imports changed or comments changed. */
 export function isMechanicalEdit(path, before, after) {
-  if (path.endsWith('.py')) return isMechanical(before, after, python) ?? false
+  if (python.FILE.test(path)) return isMechanical(before, after, python) ?? false
   if (!javascript.FILE.test(path)) return false
   const answer = isMechanical(before, after, javascript)
   if (answer !== null) return answer

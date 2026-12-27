@@ -123,9 +123,5 @@ export const isChecked = (path, settings) =>
 /** Whether a command runs pytest, the only runner of Python tests this check knows. */
 export const runsPytest = (command) => command.includes('pytest')
 
-/** Whether a shell command runs tests, as far as its text tells. */
-export const runsTests = (command) =>
-  runsPytest(command) || /\b(?:vitest|jest)\b|\s--test(?=\s|$)|\b(?:npm|pnpm|yarn|bun)\b[^;&|\n]*\s(?:t|test)(?![\w./-])/.test(command)
-
 /** Whether a shell command holds a git commit. */
 export const commits = (command) => /\bgit\b[^;&|\n]*\scommit\b/.test(command)

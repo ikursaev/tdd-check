@@ -1,6 +1,7 @@
 // Runs the tests that a write added, so that the agent sees them fail without a call of its own, and those that failed
 // again after later changes, until they pass (newTests).
-import { commandFor, runsTests } from './config.js'
+import { commandFor, runsPytest } from './config.js'
+import { textOf } from './files.js'
 import * as javascript from './javascript.js'
 import { amendOutput } from './judge.js'
 import * as python from './python.js'
@@ -13,20 +14,29 @@ const MOST_RERUNS = 10
 // What bash exits with when it can't start the command.
 const NOT_STARTED = [126, 127]
 
-const languageOf = (path) => [python, javascript].find(({ TEST_FILE }) => TEST_FILE.test(path))
+/** Whether a shell command runs tests, as far as its text tells. */
+const runsTests = (command) =>
+  runsPytest(command) || javascript.runnerIn(command) !== null || /\b(?:npm|pnpm|yarn|bun)\b[^;&|\n]*\s(?:t|test)(?![\w./-])/.test(command)
 
-/** How many tests `after` has more than `before`, in a test file of a known language. */
+const languageOf = (path) => [python, javascript].find(({ FILE }) => FILE.test(path))
+
+/** The tests in a text before and after a change, by name: none unless the file is a test file of a known language. */
+function testsOf(path, before, after) {
+  const language = languageOf(path)
+  return language?.TEST_FILE.test(path) ? [language.testsIn(before ?? ''), language.testsIn(after)] : [[], []]
+}
+
+/** How many tests `after` has more than `before`. */
 export function countAdded(path, before, after) {
-  const { testsIn } = languageOf(path) ?? { testsIn: () => [] }
-  return testsIn(after).length - testsIn(before ?? '').length
+  const [old, now] = testsOf(path, before, after)
+  return now.length - old.length
 }
 
 /** The names of the tests in `after` that `before` doesn't have. null stands for those that no new name tells apart. */
-export function addedTests(path, before, after) {
-  const { testsIn } = languageOf(path) ?? { testsIn: () => [] }
-  const old = testsIn(before ?? '')
-  const names = [...new Set(testsIn(after))].filter((name) => name !== null && !old.includes(name))
-  return languageOf(path) === javascript && countAdded(path, before, after) > names.length ? [...names, null] : names
+function addedTests(path, before, after) {
+  const [old, now] = testsOf(path, before, after)
+  const names = [...new Set(now)].filter((name) => name !== null && !old.includes(name))
+  return languageOf(path) === javascript && now.length - old.length > names.length ? [...names, null] : names
 }
 
 // The start of the session leaves the recorders' folder there, for the commit check (gate/session-start.mjs).
@@ -46,8 +56,8 @@ async function runOf($, file, names, checkout, newTests) {
   if (languageOf(file) === python) return { script: command, args: [file, '-k', names.join(' or ')], folder: checkout }
   const packages = []
   for (const folder of javascript.foldersAbove(path)) {
-    const holder = `${checkout}/${folder && `${folder}/`}package.json`
-    if (await $.fs.exists(holder)) packages.push({ folder, text: await $.fs.read(holder) })
+    const text = await textOf($, `${checkout}/${folder && `${folder}/`}package.json`)
+    if (text !== null) packages.push({ folder, text })
   }
   const run = javascript.testRunOf(await $.fs.read(file), packages, command)
   if (run === null) return null
@@ -55,34 +65,38 @@ async function runOf($, file, names, checkout, newTests) {
   return { script: `${OWN_PROGRAMS}\n${run.command}`, args: javascript.argumentsFor(run.runner, file, names), folder }
 }
 
-// The new tests that failed when they last ran, as { file, names, agentId, checkout }. They run again after each change
-// of the agent that added them until they pass.
+// The new tests that failed when they last ran, as { file, names, reruns, agentId, checkout }. They run again after each
+// change of the agent that added them until they pass.
 let failing = []
 
-const kindOf = (path) => (path.endsWith('.py') ? python : javascript.FILE.test(path) ? javascript : null)
-/** Whether a change of one file may matter to a test file: not when both are of a known language, and not the same. */
-const concerns = (path, file) => kindOf(path) === null || kindOf(path) === languageOf(file)
+/** Whether a change of one file may matter to a test file: not when it is of the other language. */
+function concerns(path, file) {
+  const language = languageOf(path)
+  return language === undefined || language === languageOf(file)
+}
 
 /**
- * The tests to run after changes, as { file, names, reruns }: those they added, and those that failed and are still
- * there. `changes` are { path, texts }.
+ * The tests to run after changes, in the shape of `failing`: those they added, and those that failed and are still there.
+ * `changes` are { path, texts }.
  */
 async function dueTests($, changes, agentId, checkout) {
-  const added = changes.map(({ path, texts }) => ({ file: path, names: addedTests(path, texts.before, texts.after), reruns: 0 }))
+  const added = changes.map(({ path, texts }) => ({ file: path, names: addedTests(path, texts.before, texts.after), reruns: 0, agentId, checkout }))
   const due = added.filter(({ names }) => names.length > 0)
-  for (const { file, names, reruns, ...owner } of failing) {
-    if (owner.agentId !== agentId || owner.checkout !== checkout || !changes.some(({ path }) => concerns(path, file))) continue
-    const present = (await $.fs.exists(file)) ? languageOf(file).testsIn(await $.fs.read(file)) : []
-    const left = names.filter((name) => present.includes(name))
+  for (const test of failing) {
+    const { file } = test
+    if (test.agentId !== agentId || test.checkout !== checkout || !changes.some(({ path }) => concerns(path, file))) continue
+    const present = languageOf(file).testsIn((await textOf($, file)) ?? '')
+    const left = test.names.filter((name) => present.includes(name))
     const own = due.find((one) => one.file === file)
     if (own) own.names = [...new Set([...left, ...own.names])]
-    else if (left.length > 0) due.push({ file, names: left, reruns: reruns + 1 })
+    else if (left.length > 0) due.push({ ...test, names: left, reruns: test.reruns + 1 })
   }
   return due.slice(0, MOST_FILES)
 }
 
-/** Runs the tests. Returns what the agent and the judge are told, or null when their runner isn't known. */
-async function report($, { file, names, reruns }, agentId, checkout, newTests) {
+/** Runs due tests of a file. Returns what the agent and the judge are told, or null when their runner isn't known. */
+async function report($, test, newTests) {
+  const { file, names, reruns, agentId, checkout } = test
   const listed = `${names.includes(null) ? file : names.join(', ')}${reruns > 0 ? ' again' : ''}`
   const { seconds } = newTests
   failing = failing.filter((one) => one.file !== file || one.agentId !== agentId)
@@ -92,7 +106,7 @@ async function report($, { file, names, reruns }, agentId, checkout, newTests) {
     const argv = ['bash', '-c', `${RECORDED}\n${run.script} "$@"`, 'tdd-check', ...run.args]
     const { exitCode, stdout, stderr } = await $.process.run(argv, { cwd: run.folder, timeoutMs: seconds * 1000 })
     const hasFailed = exitCode !== 0 && !NOT_STARTED.includes(exitCode)
-    if (hasFailed && reruns < MOST_RERUNS) failing.push({ file, names, reruns, agentId, checkout })
+    if (hasFailed && reruns < MOST_RERUNS) failing.push(test)
     const last = hasFailed && reruns === MOST_RERUNS ? '\nRun it yourself from now on.' : ''
     return `TDD check ran ${listed} (exit ${exitCode}):\n${`${stdout}${stderr}`.trim().slice(-MAX_CHARS)}${last}`
   } catch (error) {
@@ -103,8 +117,8 @@ async function report($, { file, names, reruns }, agentId, checkout, newTests) {
 /** Runs the tests that are due after the changes of a call. Returns what to tell its agent. */
 async function runDue($, { id, agentId }, { checkout, settings }, changes) {
   const results = []
-  for (const due of await dueTests($, changes, agentId, checkout)) {
-    const text = await report($, due, agentId, checkout, settings.newTests)
+  for (const test of await dueTests($, changes, agentId, checkout)) {
+    const text = await report($, test, settings.newTests)
     if (text === null) continue
     amendOutput(id, (output) => `${output}\n${text}`)
     results.push(text)
@@ -116,9 +130,9 @@ async function runDue($, { id, agentId }, { checkout, settings }, changes) {
  * Runs the tests that are due after a shell command, unless it ran tests itself. `writes` are its { path, texts }.
  * Returns what to tell its agent.
  */
-export async function testCommand($, { id, agentId, command }, place, writes) {
-  if (!place.settings.newTests.run || command === undefined || runsTests(command)) return []
-  return runDue($, { id, agentId }, place, writes)
+export async function testCommand($, call, place, writes) {
+  if (!place.settings.newTests.run || call.command === undefined || runsTests(call.command)) return []
+  return runDue($, call, place, writes)
 }
 
 /** The answer to the write, with the results of the tests that are due after it. */

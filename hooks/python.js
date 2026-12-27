@@ -70,6 +70,7 @@ export function boundNames(statement) {
 export const IMPORT_START = /^\s*from\s.*\([^)]*$/
 export const IMPORT_END = ')'
 
+export const FILE = /\.py$/
 /** Whether pytest takes the file for a test file by its name. */
 export const TEST_FILE = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/
 
