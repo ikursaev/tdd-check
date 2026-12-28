@@ -100,6 +100,14 @@ test('a write that did not run leaves nothing behind', async ($, on) => {
   expect(seen.told).toEqual([])
 })
 
+test('a text that names a settings file of Claude Code is judged like any other', async ($, on) => {
+  const seen = session(on, () => refuse('no failing test'))
+  const result = await $.tool.call(write('/repo/tests/test_new.py', 'PATH = ".claude/settings.json"\nLIMIT = 1\n'))
+  expect(result.deny).toBe(undefined)
+  await judged(seen)
+  expect(entries(seen, 'tests/test_new.py').length).toBe(1)
+})
+
 test('later prompts tell that a write was refused', async ($, on) => {
   const seen = session(on, () => refuse('no failing test'))
   await $.tool.call({ ...edit('LIMIT = 3', 'LIMIT = 4') })

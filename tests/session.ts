@@ -67,6 +67,8 @@ function stubSession(on: On, seen: Session, reply: (attempt: number) => ModelRep
   })
   on('process.run', ($, e) => {
     const argv = [...e.argv]
+    // As Claude Code does, for the input too.
+    if (/\.claude\/settings/.test(`${argv.join(' ')} ${e.init?.stdin}`)) return { deny: 'a Claude Code settings file is not for plugins' }
     if (argv[0] === 'git') return { value: { exitCode: 0, stdout: 'worktree /repo\nHEAD x\n\nworktree /wt/a\n', stderr: '' } }
     seen.commands.push(argv)
     seen.folders.push(e.init?.cwd)

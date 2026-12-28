@@ -5,11 +5,22 @@ import { isChecked } from './config.js'
 import { discard, save, textOf } from './files.js'
 import { REFUSED_TEXTS } from './records.js'
 
-/** Git's name for the text as the content of a file, or null when it has none. */
+let copies = 0
+
+/**
+ * Git's name for the text as the content of a file, or null when it has none. Git reads it from a file: Claude Code
+ * refuses to run a command for a plugin when its input names one of Claude Code's settings files.
+ */
 export async function blobOf($, checkout, file, text) {
-  const argv = ['git', '-C', checkout, 'hash-object', '--stdin', `--path=${file}`]
-  const { exitCode, stdout } = await $.process.run(argv, { stdin: text })
-  return exitCode === 0 ? stdout.trim() : null
+  copies += 1
+  const copy = `${checkout}/.tdd/hashed/${await $.session.id()}-${copies}`
+  await $.fs.write(copy, text)
+  try {
+    const { exitCode, stdout } = await $.process.run(['git', '-C', checkout, 'hash-object', `--path=${file}`, '--', copy])
+    return exitCode === 0 ? stdout.trim() : null
+  } finally {
+    await discard($, copy)
+  }
 }
 
 /** What holds the text of a file back, as { before, reason }, or null. */
