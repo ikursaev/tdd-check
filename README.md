@@ -75,7 +75,7 @@ The mod compares the checked folders before and after each command, so what a co
 - **Many files:** when more than 10 need the model, none is judged. Their commit is refused until the command is undone or done in smaller steps.
 - **Which folders:** those of the checkout the command starts in, and of the worktrees it names.
 - **Write and commit in one command:** the commit is refused.
-- **What goes on after its answer** (`run_in_background`, jobs with `&`, the `Monitor` tool): each `git commit` that Claude runs has judged what is new since, for 15 minutes from the start of the command.
+- **What goes on after its answer** (`run_in_background`, jobs with `&`, the `Monitor` tool): each `git commit` that Claude runs has judged what is new since, for 15 minutes from the start of the command. That includes what is only in git's index, such as a file staged in part. A file in conflict waits until the conflict is resolved.
 - **When the comparison fails:** before the command, the text rules hold. After it, a commit of what changed since is refused, and the next `git commit` that Claude runs compares again.
 
 The text rules refuse a command whose text looks like a write to a checked folder. They hold for commands in the background and in a `Monitor`, commands that start a job (`&`, `setsid`, `nohup`), and with `judgeInBackground: false`. They leave out commands that start with `cd <absolute path outside the project> &&` and name no checkout of it.
@@ -152,7 +152,7 @@ A git hook checks each commit, those from scripts included. It runs no tests.
 - **Verdicts:** no write of Claude's that the commit holds is refused or without a verdict. Applies to everyone who commits in the clone. A refused text counts by its content: also under another name, in another worktree or out of the stash, until it passes. To keep one all the same, commit it with `--no-verify` in your own terminal; once it is in `HEAD`, it is refused no more.
 - **Tests:** its [runner](#test-runners) ran each test file in the commit that holds a test, with the content being committed. Whether the tests passed doesn't matter. Applies to the commands of Claude's sessions.
 
-In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase or a cherry-pick.
+In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase, nor for those of a cherry-pick or a revert that meets no conflict. After a conflict, `git merge --continue`, `git cherry-pick --continue` and `git revert --continue` count as a `git commit`.
 
 The start of a session registers the hook in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorders of test runs in the environment of the session's commands: on `PYTHONPATH` for pytest and, if the project has a `package.json`, in `NODE_OPTIONS`. Every `node` of the session then loads a small file, which does nothing unless it runs tests. A command or script that sets `NODE_OPTIONS` must keep its value (`NODE_OPTIONS="$NODE_OPTIONS --experimental-vm-modules" jest`), or its run isn't recorded. No file of the project changes. With a git older than 2.54, the session says so and Claude's commits are refused.
 

@@ -4,7 +4,7 @@
 // A snapshot is a git tree of the checked folders, made with an index and an object store of the check's own. The one
 // after the command is taken before the agent gets its answer; the model judges while it goes on. In <checkout>/.tdd:
 //
-//   compare/           the index and the objects
+//   compare/           the index and the objects, and copies of git's own index while they are compared
 //   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command, and its time. The gate
 //                      leaves out its text rules for a call that has one, and the git hook knows by it what nobody has
 //                      judged yet. Removed once the changes are found; one that stays holds back commits of what changed
@@ -14,7 +14,6 @@
 //                      Of a command that goes on, it is the state when all was last judged, and `began` is the time of
 //                      the command.
 //   running/<id>.index git's own index in that state
-//   running/<id>.next  the one of a later state, until all is judged that the command wrote before it
 //   running/<id>.done  when the command ended
 //   written/<file>     "<time> <blob>": when the mod last knew of a write to the file, so that it isn't taken for
 //                      another command's. The blob is "-" for a Write or an Edit.
@@ -51,13 +50,13 @@ enter() {
   export GIT_OBJECT_DIRECTORY=$own/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$common/objects
 }`
 
-// Prints "<tree> <stash> <head> <whether a merge or the like is under way>" of a checkout. The head is HEAD and what is
-// merged into it, only in the last case. With a record's start it also leaves the record, and for a command that goes on
-// a copy of git's index. The objects of a day go when no command runs.
+// Prints "<tree> <stash> <HEAD> <whether a merge or the like is under way> <n>" of a checkout, HEAD only during a merge
+// or the like. With a record's start it leaves the record and a copy of git's index beside it, otherwise only the copy, as
+// staged.<n>: several commits may compare for one command at the same time. The objects of a day go when no command runs.
 const SNAPSHOT = `${ENTER}
 enter "$1" || exit
-id=$2; folders=$3; record=$4; goes_on=$5
-index=$own/index.$id
+id=$2; folders=$3; record=$4
+index=$own/index.$$
 export GIT_INDEX_FILE=$index
 [ -d .tdd/running ] || mkdir -p .tdd/running
 [ -e .tdd/.gitignore ] || echo '*' > .tdd/.gitignore
@@ -66,9 +65,8 @@ if [ -n "$record" ] && [ -n "$(find "$own/born" -mtime +0 2>/dev/null)" ]; then
   [ -e "$1" ] || rm -rf "$own"
 fi
 [ -d "$own/objects" ] || { mkdir -p "$own/objects"; : > "$own/born"; }
-keep_index() { ln -f "$dir/index" ".tdd/running/$id.$1" 2>/dev/null || cp "$dir/index" ".tdd/running/$id.$1" 2>/dev/null; }
-# Before the tree, so that nothing staged in between is taken as known without being judged.
-[ -z "$goes_on" ] || keep_index next
+keep_index() { ln -f "$dir/index" "$1" 2>/dev/null || cp "$dir/index" "$1" 2>/dev/null; }
+[ -n "$record" ] || keep_index "$own/staged.$$"
 if ! cp -p "$own/index" "$index" 2>/dev/null && cp -p "$dir/index" "$index" 2>/dev/null; then
   set --
   for folder in $folders; do set -- "$@" ":(exclude)$folder"; done
@@ -84,26 +82,50 @@ stash=-; head=-; busy=0
 if [ -f "$common/refs/stash" ]; then read -r stash < "$common/refs/stash"
 elif [ -f "$common/packed-refs" ]; then stash=$(sed -n 's/ refs\\/stash$//p' "$common/packed-refs"); fi
 for name in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [ ! -e "$dir/$name" ] || busy=1; done
-[ $busy = 0 ] || head=$({ git rev-parse -q --verify HEAD; cat "$dir/MERGE_HEAD" "$dir/CHERRY_PICK_HEAD" "$dir/REVERT_HEAD" 2>/dev/null; } | tr '\\n' ,)
+[ $busy = 0 ] || head=$(git rev-parse -q --verify HEAD)
 if [ -n "$record" ]; then
-  keep_index index
+  keep_index ".tdd/running/$id.index"
   echo "$record,\\"tree\\":\\"$tree\\",\\"stash\\":\\"\${stash:--}\\",\\"head\\":\\"\${head:--}\\",\\"busy\\":\\"$busy\\"}" > ".tdd/running/$id.part"
   mv -f ".tdd/running/$id.part" ".tdd/running/$id.json"
 fi
-echo "$tree \${stash:--} \${head:--} $busy"`
+echo "$tree \${stash:--} \${head:--} $busy $$"`
 
-// Prints the changed files, then where their new texts were before: the snapshot, HEAD and the stash, git's index.
+// Prints what differs from the snapshot before: the files, git's index now and git's index then. After that, where the
+// new texts were already: in that snapshot, and in HEAD, the stash or what git makes of a merge that is under way. The
+// index alone doesn't tell what a merge wrote, as others stage texts too.
 const CHANGES = `${ENTER}
 enter "$1" || exit
-new=$own/new.$$
-changed=$(git -c core.quotePath=false diff-tree -r --no-renames --diff-filter=d --raw --no-abbrev "$2" "$3") || exit
-[ -n "$changed" ] || exit 0
-echo "$changed" | cut -d' ' -f4 | sort -u > "$new"
-echo "$changed"; echo ===
-git ls-tree -r "$2" | grep -Ff "$new"; echo ===
-for commit in HEAD "$4" "$4^3"; do git -c core.quotePath=false ls-tree -r "$commit" -- $5 2>/dev/null | grep -Ff "$new"; done; echo ===
-git -c core.quotePath=false ls-files -s -- $5
+before=$2; folders=$5; new=$own/new.$$
+OPTIONS='--no-renames --diff-filter=d --raw --no-abbrev'
+list() { git -c core.quotePath=false "$@"; }
+in_index() { [ ! -e "$1" ] || GIT_INDEX_FILE=$1 list diff-index --cached $OPTIONS "$before" -- $folders; }
+# Also as when git is told which side wins.
+merged() { for side in '' -Xours -Xtheirs; do git merge-tree --write-tree $side "$@" 2>/dev/null | head -n 1; done; }
+merges() {
+  for name in MERGE_HEAD CHERRY_PICK_HEAD REBASE_HEAD REVERT_HEAD; do
+    [ ! -f "$dir/$name" ] || while read -r commit; do
+      case $name in
+        MERGE_HEAD) merged HEAD "$commit" ;;
+        REVERT_HEAD) merged --merge-base="$commit" HEAD "$commit^" ;;
+        *) merged --merge-base="$commit^" HEAD "$commit" ;;
+      esac
+    done < "$dir/$name"
+  done
+}
+changed=$(list diff-tree -r $OPTIONS "$before" "$3") && staged=$(in_index "$6") && staged_before=$(in_index "$7") || exit
+[ -n "$changed$staged" ] || exit 0
+printf '%s\\n' "$changed" "$staged" | cut -s -d' ' -f4 | sort -u > "$new"
+printf '%s\\n===\\n' "$changed" "$staged" "$staged_before"
+git ls-tree -r "$before" | grep -Ff "$new"; echo ===
+for tree in HEAD "$4" "$4^3" $(merges); do list ls-tree -r "$tree" -- $folders 2>/dev/null | grep -Ff "$new"; done
 rm -f "$new"`
+
+// Prints the tree $2 with these files as they were, each "<mode> <blob>\t<file>". The mode 0 is for no file.
+const WITHOUT = `${ENTER}
+enter "$1" || exit
+export GIT_INDEX_FILE=$own/without.$$
+git read-tree "$2" && printf '%s\\n' "$3" | git update-index --index-info && git write-tree
+code=$?; rm -f "$GIT_INDEX_FILE"; exit $code`
 
 const READ = `${ENTER}
 enter "$1" || exit
@@ -147,34 +169,49 @@ export function placesIn(command, cwd, checkouts) {
   return checkouts.filter((root) => found.has(root))
 }
 
-async function snapshot($, id, { checkout, settings }, record, goesOn = false) {
-  const args = [checkout, id, settings.folders.join(' '), record, goesOn ? 'yes' : '']
-  const [tree, stash, head, busy] = (await sh($, SNAPSHOT, args)).trim().split(' ')
-  return { tree, stash, head, busy }
+async function snapshot($, id, { checkout, settings }, record) {
+  const args = [checkout, id, settings.folders.join(' '), record]
+  const [tree, stash, head, busy, number] = (await sh($, SNAPSHOT, args)).trim().split(' ')
+  return { state: { tree, stash, head, busy }, number, staged: `${checkout}/.tdd/compare/staged.${number}` }
 }
 
-/** The files that hold a text which nobody has seen before the command, as { file, old, now } with git's blobs. */
-async function changesIn($, root, before, after, settings) {
-  if (before.tree === after.tree) return []
-  const out = await sh($, CHANGES, [root, before.tree, after.tree, before.stash, settings.folders.join(' ')])
-  const [changed, there, committed, staged] = out.split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
-  if (changed.length === 0) return []
+const isUnmerged = ({ kind }) => kind === 'U'
+const textIn = ({ now, file }) => `${now}\t${file}`
+
+/** A line of git's raw format, with git's blobs. */
+function changeOf(line) {
+  const [fields, file] = line.split('\t')
+  const [oldMode, mode, old, now, kind] = fields.slice(1).split(' ')
+  return { file, oldMode, mode, old, now, kind }
+}
+
+/**
+ * The files that hold a text which nobody has seen before the command, as { file, oldMode, old, now } with git's blobs.
+ * `isStaged`: only git's index has the text, the copy `staged` of it. Of interest where the command goes on: its record
+ * then takes over that index. `inConflict`: git has written the file and waits for somebody to resolve it.
+ */
+async function changesIn($, root, id, before, { state: after, staged }, settings) {
+  if (before.tree === after.tree && !before.goesOn) return []
+  const stagedBefore = before.goesOn ? `${root}/.tdd/running/${id}.index` : ''
+  const args = [root, before.tree, after.tree, before.stash, settings.folders.join(' '), staged, stagedBefore]
+  const parts = (await sh($, CHANGES, args)).split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
+  if (parts.length === 1) return []
+  const [changed, inIndex, inIndexBefore] = parts.slice(0, 3).map((lines) => lines.map(changeOf))
+  const [there, known] = parts.slice(3)
   const seen = new Set(there.map((line) => line.split(/[ \t]/)[2]))
-  const known = new Set(committed.map((line) => line.replace(/^\S+ \S+ /, '')))
-  // A merge or a rebase that stopped: git wrote what is in its index, and the files in conflict.
-  if (after.busy === '1' && (before.busy === '0' || before.head !== after.head)) {
-    for (const line of staged) {
-      const [, blob, stage, file] = /^\S+ (\S+) (\d)\t(.*)$/.exec(line)
-      known.add(stage === '0' ? `${blob}\t${file}` : file)
-    }
-  }
-  return changed.flatMap((line) => {
-    const [fields, file] = line.split('\t')
-    const [, mode, old, now] = fields.split(' ')
-    const isLinkToRepository = mode === '160000'
-    const isKnown = seen.has(now) || known.has(file) || known.has(`${now}\t${file}`)
-    return isLinkToRepository || isKnown || !isChecked(file, settings) ? [] : [{ file, old, now }]
-  })
+  const texts = new Set([...known.map((line) => line.replace(/^\S+ \S+ /, '')), ...inIndexBefore.map(textIn)])
+  // During the same conflict, a command that ends has written the file itself.
+  const isNewConflict = before.goesOn || (after.busy === '1' && (before.busy === '0' || before.head !== after.head))
+  const unmerged = new Set(isNewConflict ? inIndex.filter(isUnmerged).map(({ file }) => file) : [])
+  const onDisk = new Set(changed.map(textIn))
+  const onlyStaged = before.goesOn ? inIndex.filter((change) => !isUnmerged(change) && !onDisk.has(textIn(change))) : []
+  const all = [
+    ...onlyStaged.map((change) => ({ ...change, isStaged: true })),
+    ...changed.map((change) => ({ ...change, inConflict: unmerged.has(change.file) })),
+  ]
+  const isLinkToRepository = ({ mode }) => mode === '160000'
+  const isKnown = (change) => seen.has(change.now) || texts.has(textIn(change))
+  return all.filter((change) => !isLinkToRepository(change) && !isKnown(change) && isChecked(change.file, settings))
 }
 
 /** Notes that the mod knows of a write to the file. */
@@ -199,17 +236,16 @@ const tooMany = (count) =>
   `it changed ${count} files in the checked folders, and at most ${MOST_JUDGED} are judged for one command. Undo it, or go in smaller steps with a commit after each`
 
 /**
- * Has judged what a command changed in a checkout since `before`. Returns { writes, after }, `after` being the state it
- * compared with, or { reason } when it can't be.
+ * Has judged what a command changed in a checkout from the state `before` to the snapshot `after`. Returns { writes,
+ * inConflict }, the latter being the changes that wait until their conflict is resolved, or { reason } when it can't be.
  * `call` is { id, agentId, at, command }, without the command when it ran long ago.
  */
-async function judgeChanges($, call, settings, checkout, before) {
+async function judgeChanges($, call, settings, checkout, before, after) {
   const { id, agentId, at } = call
-  const after = { at: await $.clock.now(), ...(await snapshot($, id, { checkout, settings }, '', before.goesOn)) }
-  const changes = []
-  for (const change of await changesIn($, checkout, before, after, settings)) {
+  const [changes, inConflict] = [[], []]
+  for (const change of await changesIn($, checkout, id, before, after, settings)) {
     const left = await unseen($, checkout, change, at)
-    if (left !== null) changes.push(left)
+    if (left !== null) (left.inConflict ? inConflict : changes).push(left)
   }
   if (changes.length > MOST_READ) return { reason: tooMany(changes.length) }
   const writes = []
@@ -222,16 +258,17 @@ async function judgeChanges($, call, settings, checkout, before) {
   }
   const asked = writes.filter(({ path, texts }) => needsModel(settings, path, texts.before, texts.after)).length
   if (asked > MOST_JUDGED) return { reason: tooMany(asked) }
-  for (const [index, { file, now, path, texts }] of writes.entries()) {
-    const write = { tool_use_id: `${id}-${index}`, agentId, file_path: path }
+  for (const [index, { file, now, path, texts, isStaged }] of writes.entries()) {
+    // The verdicts of an earlier comparison for the same command may still be open.
+    const write = { tool_use_id: `${id}-${after.number}-${index}`, agentId, file_path: path, isStaged }
     await runAndJudge($, write, { checkout, settings }, texts, async () => null)
     await noteWrite($, checkout, file, now)
   }
-  return { writes, after }
+  return { writes, inConflict }
 }
 
 async function forget($, checkout, id) {
-  for (const end of ['json', 'index', 'next', 'done']) await discard($, `${checkout}/.tdd/running/${id}.${end}`)
+  for (const end of ['json', 'index', 'done']) await discard($, `${checkout}/.tdd/running/${id}.${end}`)
 }
 
 /** Leaves the record of a command that goes on after its answer, so that each commit has judged what is new. */
@@ -242,34 +279,37 @@ async function goOn($, checkout, id, { reason, failed, ...record }) {
 }
 
 /**
- * Leaves the record of a command that goes on with the state `after`, until which all is judged or came from git: only
- * what is written later may hold a commit back.
+ * Leaves the record of a command that goes on with the later state of a snapshot, until which all is judged or came from
+ * git: only what is written after it may hold a commit back. Files in conflict stay as they were in the record.
  */
-async function moveOn($, checkout, id, record, after) {
-  const path = `${checkout}/.tdd/running/${id}`
-  if (await $.fs.exists(`${path}.next`)) await $.fs.rename(`${path}.next`, `${path}.index`)
-  // Still there when both are links to the same file.
-  await discard($, `${path}.next`)
-  await goOn($, checkout, id, { began: record.at, ...record, ...after })
+async function moveOn($, checkout, id, record, { at, state, staged }, inConflict) {
+  const old = inConflict.map((change) => `${change.oldMode} ${change.old}\t${change.file}`).join('\n')
+  const tree = old === '' ? state.tree : (await sh($, WITHOUT, [checkout, state.tree, old])).trim()
+  if (await $.fs.exists(staged)) await $.fs.rename(staged, `${checkout}/.tdd/running/${id}.index`)
+  await goOn($, checkout, id, { began: record.at, ...record, ...state, tree, at })
 }
 
 /**
  * Finds what the command changed in a checkout, has it judged and runs its new tests. Where that fails, the record
- * stays. Returns what to tell the agent.
+ * stays, and also when the command goes on, unless this is the last time. Returns what to tell the agent.
  */
-async function settle($, call, settings, checkout, record) {
+async function settle($, call, settings, checkout, record, isLast = false) {
   const path = `${checkout}/.tdd/running/${call.id}.json`
+  let after
   try {
-    const { reason, writes, after } = await judgeChanges($, call, settings, checkout, record)
+    after = { at: await $.clock.now(), ...(await snapshot($, call.id, { checkout, settings }, '')) }
+    const { reason, writes, inConflict } = await judgeChanges($, call, settings, checkout, record, after)
     if (reason === undefined) {
-      await (record.goesOn ? moveOn($, checkout, call.id, record, after) : forget($, checkout, call.id))
-      return await testCommand($, call, { checkout, settings }, writes)
+      await (record.goesOn && !isLast ? moveOn($, checkout, call.id, record, after, inConflict) : forget($, checkout, call.id))
+      return await testCommand($, call, { checkout, settings }, writes.filter(({ isStaged }) => !isStaged))
     }
     await save($, path, { ...record, reason })
     return record.reason === reason ? [] : [`TDD check: your shell command is refused: ${reason}. No commit with these files passes until then.`]
   } catch (error) {
     await save($, path, { ...record, failed: true }).catch(() => {})
     return [`TDD check: what your shell command wrote could not be told (${error?.message ?? error}). A \`git commit\` tries again.`]
+  } finally {
+    if (after !== undefined) await discard($, after.staged)
   }
 }
 
@@ -288,7 +328,7 @@ async function stateBefore($, id, places, start) {
   const record = JSON.stringify(start).slice(0, -1)
   const states = await Promise.allSettled(places.map((place) => snapshot($, id, place, record)))
   if (states.every(({ status }) => status === 'fulfilled')) {
-    return places.map((place, index) => ({ ...place, record: { ...start, ...states[index].value } }))
+    return places.map((place, index) => ({ ...place, record: { ...start, ...states[index].value.state } }))
   }
   await forgetAll($, places, id)
   return null
@@ -353,8 +393,7 @@ export async function compareLeft($) {
       const isPast = now - (record.began ?? record.at) > COMMAND_LIFE
       const isOver = ended === null ? isPast : now - ended > COMPARE_LIFE
       if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
-      const left = { ...record, goesOn: record.goesOn && !isPast }
-      for (const text of await settle($, { id, at: record.at }, settings, checkout, left)) await tell($, null, text)
+      for (const text of await settle($, { id, at: record.at }, settings, checkout, record, isPast)) await tell($, null, text)
     }
   }
 }

@@ -22,6 +22,6 @@ is_covered() {
 # Matching a large payload is slower than starting Node.
 if ((${#payload} < 10000)) && is_covered; then
   shopt -s nocasematch
-  [[ $payload =~ commit|hookspath|hook[.]|tdd[.]config[.]json ]] || exit 0
+  [[ $payload =~ commit|--continue|hookspath|hook[.]|tdd[.]config[.]json ]] || exit 0
 fi
 node "${BASH_SOURCE[0]%/*}/tdd-gate.mjs" <<<"$payload" || exit 2

@@ -123,5 +123,5 @@ export const isChecked = (path, settings) =>
 /** Whether a command runs pytest, the only runner of Python tests this check knows. */
 export const runsPytest = (command) => command.includes('pytest')
 
-/** Whether a shell command holds a git commit. */
-export const commits = (command) => /\bgit\b[^;&|\n]*\scommit\b/.test(command)
+/** Whether a shell command holds a commit for which git runs the hook. For a rebase that continues it doesn't. */
+export const commits = (command) => /\bgit\b[^;&|\n]*\s(?:commit\b|(?:merge|cherry-pick|revert)\s[^;&|\n]*--continue\b)/.test(command)

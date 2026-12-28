@@ -54,11 +54,11 @@ async function standing($, { checkout, settings }, file, before) {
   return { base: before, covered: [] }
 }
 
-/** Runs the write, and has it judged meanwhile where that needs the model. */
+/** Runs the write, and has it judged meanwhile where that needs the model. `e.isStaged`: only git's index has its text. */
 export async function runAndJudge($, e, { checkout, settings }, { before, after }, run) {
   const file = e.file_path.slice(checkout.length + 1)
   const { base, covered, reason } = await standing($, { checkout, settings }, file, before)
-  const hasRun = async () => (await textOf($, e.file_path)) !== before
+  const hasRun = async () => e.isStaged === true || (await textOf($, e.file_path)) !== before
   if (after === (base ?? '') || !needsModel(settings, e.file_path, base, after)) {
     const answer = await run()
     if (await hasRun()) {
@@ -76,7 +76,7 @@ export async function runAndJudge($, e, { checkout, settings }, { before, after 
   }
   const [agent, session, at] = [e.agentId ?? null, await $.session.id(), await $.clock.now()]
   const [prompt, blob] = [await promptFor($, e, settings, base, after), await blobOf($, checkout, file, after)]
-  const record = { id: e.tool_use_id, at, file, before: base, blob, covered, prompt, agent, session }
+  const record = { id: e.tool_use_id, at, file, before: base, blob, covered, prompt, agent, session, isStaged: e.isStaged }
   await save($, pendingPath(checkout, record.id), record)
   let ended
   judge($, { checkout, settings }, record, new Promise((resolve) => (ended = resolve)))
@@ -96,7 +96,7 @@ export async function adoptOrphans($) {
       const path = `${folder}/${name}`
       const { failed, ...record } = JSON.parse(await $.fs.read(path))
       if (failed === undefined && now - record.at < JUDGE_LIFE) continue
-      if ((await textOf($, `${checkout}/${record.file}`)) === record.before) {
+      if (!record.isStaged && (await textOf($, `${checkout}/${record.file}`)) === record.before) {
         await discard($, path)
         continue
       }

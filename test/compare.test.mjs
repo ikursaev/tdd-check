@@ -178,6 +178,8 @@ judges({
   'a merge': ['git merge -q --no-edit sidetip', [], onMain],
   'a merge with a conflict': ['git merge -q --no-edit sidetip', [], conflict],
   'a merge with a conflict, beside a write': ['git merge -q --no-edit sidetip; echo "x = 1" >> src/b.py', ['src/b.py'], conflict],
+  'a merge that is told which side wins': ['git merge -q --no-commit -X theirs sidetip', [], conflict],
+  'a merge, beside a write that is staged': ['git merge -q --no-commit --no-ff sidetip; echo "x = 1" >> src/b.py; git add -A', ['src/b.py'], onMain],
   'the answer to a conflict': ["printf 'def a():\\n    return 14\\n' > src/a.py", ['src/a.py'], () => (conflict(), sh('git merge -q sidetip'))],
   'a switch': ['git checkout -q sidetip', []],
   'a rebase': ['git rebase -q sidetip', [], onMain],
@@ -670,6 +672,164 @@ test('a staged text of a merge can be committed while a command goes on, also wh
   assert.equal((await bash('git commit -qm x')).stderr, '')
   assert.equal(sh('git diff --quiet HEAD^2 apart').status, 0)
   assert.deepEqual(world.judged, ['src/m.py'])
+})
+
+/** Has main and `apart` change src/a.py in the same place, beside src/m.py in two. */
+function conflictApart() {
+  branchApart(`${SED} s/1/5/ src/a.py`)
+  sh(`${SED} s/1/9/ src/a.py; git commit -qnam m`)
+}
+const resolve = () => edit('src/a.py', readFileSync(join(main, 'src/a.py'), 'utf8'), 'def a():\n    return 14\n')
+
+for (const [name, [start, end, setup = () => {}]] of Object.entries({
+  'a merge': ['git merge -q apart', 'git commit -qm x'],
+  'a merge that is told to continue': ['git merge -q apart', 'git merge --continue'],
+  'a cherry-pick': ['git cherry-pick apart', 'git cherry-pick --continue'],
+  'a revert': ['git revert --no-edit apart', 'git revert --continue', () => sh('git merge -q -X ours --no-edit apart')],
+  'a commit of a rebase': ['git rebase -q main', 'git commit -qm x', () => sh('git checkout -qB moved apart')],
+})) {
+  test(`${name} can be staged and committed at once while a command goes on, once an Edit has resolved its conflict`, async () => {
+    conflictApart()
+    setup()
+    await inBackground('true')
+    assert.notEqual((await bash(start)).status, 0)
+    await resolve()
+    await quiet()
+    const { stderr, status } = await bash(`git add -A && ${end}`)
+    await quiet()
+    assert.deepEqual([status, world.judged], [0, ['src/a.py']], stderr)
+  })
+}
+
+test('what a command in the background stages during a merge is judged by the commit', async () => {
+  branchApart()
+  await inBackground('true')
+  await bash('git merge -q --no-commit apart')
+  put('src/b.py', 'x = 1\n')
+  sh('git add -A')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/b.py'])
+})
+
+test('what a command in the background writes to a file in conflict is judged by the commit, also after one that was tried before', async () => {
+  conflictApart()
+  await inBackground('true')
+  await bash('git merge -q apart')
+  put('src/a.py', 'x = 1\n')
+  for (let i = 0; i < 2; i += 1) assert.match((await bash('git commit -qm x')).stderr, /unmerged files/)
+  assert.deepEqual(world.judged, [])
+  assert.match((await bash('git add -A && git commit -qm x')).stderr, /nothing has judged them[^/]*- src\/a\.py\n$/)
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+/** Has a command in the background stage a text that is on the disk no more. */
+function stageOnly(text, file = 'src/a.py') {
+  const there = readFileSync(join(main, file), 'utf8')
+  put(file, text)
+  sh(`git add ${file}`)
+  put(file, there)
+}
+
+test('a commit has judged what a command in the background only staged', async () => {
+  await inBackground('true')
+  stageOnly('x = 1\n')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+  assert.match(world.prompts[0].split('## Pending action')[1], /x = 1/)
+  await bash('git commit -qm x --allow-empty')
+  await quiet()
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+test('a commit has judged what a command in the background only staged, also 15 minutes after its start', async () => {
+  await inBackground('true')
+  stageOnly('x = 1\n')
+  world.late = 16 * 60_000
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual([world.judged, running()], [['src/a.py'], []])
+})
+
+test('a refused text that a command in the background only staged goes into no commit', async () => {
+  world.verdict = () => '{"kind":"violation","reason":"no test"}'
+  await inBackground('true')
+  stageOnly('refused = 1\n')
+  assert.match((await bash('git commit -qm x')).stderr, /undo or correct[^]*- src\/a\.py: no test/)
+  await quiet()
+  assert.match((await bash('git commit -qm x')).stderr, /undo or correct[^]*- src\/a\.py: no test/)
+  sh('git add -A')
+  assert.equal((await bash('git commit -qm x --allow-empty')).stderr, '')
+})
+
+test('a text that a command in the background only staged waits for its verdict, also when the model gives none at first', async () => {
+  world.verdict = () => 'none'
+  await inBackground('true')
+  stageOnly('x = 1\n')
+  assert.match((await bash('git commit -qm x')).stderr, /no verdict yet[^]*- src\/a\.py/)
+  await quiet()
+  world.judged = []
+  world.verdict = () => '{"kind":"pass","reason":""}'
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+test('a commit waits for the verdict on what a command in the background wrote, also while one from an earlier commit is open', async (t) => {
+  const give = {}
+  t.mock.method($.model, 'complete', ({ prompt }) => {
+    const [, file] = /File: .*\/(\w+)\.py/.exec(prompt.map((block) => block.text).join('').split('## Pending action')[1])
+    return new Promise((resolve) => (give[file] = (kind) => resolve({ isAnswered: true, text: `{"kind":"${kind}","reason":"no test"}` })))
+  })
+  await inBackground('true')
+  put('src/b.py', 'x = 1\n')
+  await bash('git commit -qm x --allow-empty')
+  put('src/a.py', 'refused = 2\n')
+  const commit = bash('git commit -qm x src/a.py')
+  await until(() => give.a !== undefined && give.b !== undefined)
+  give.b('pass')
+  await Promise.race([commit, new Promise((resolve) => setTimeout(resolve, 1500))])
+  give.a('violation')
+  const { stderr } = await commit
+  await quiet()
+  assert.match(stderr, /undo or correct[^]*- src\/a\.py: no test/)
+})
+
+test('a text that was staged before a command in the background is not judged for it', async () => {
+  stageOnly('x = 1\n')
+  await inBackground('true')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, [])
+})
+
+test('of two commits at the same moment, the one that fails to compare leaves nothing behind as judged', async () => {
+  await inBackground('true')
+  put('src/b.py', 'x = 2\n')
+  let second
+  let release
+  const released = new Promise((resolve) => (release = resolve))
+  world.beforeRun = async (argv) => {
+    if (!argv[2]?.includes('cat-file')) return
+    // The first knows its changes and is about to have them judged. The second starts, and fails once the first is over.
+    const isComparing = new Promise((resolve) => {
+      world.beforeRun = async (later) => {
+        if (!later[2]?.includes('diff-tree')) return
+        resolve()
+        await released
+        world.beforeRun = async () => {}
+        throw new Error('broken')
+      }
+    })
+    stageOnly('x = 1\n')
+    second = bash('git commit -q --dry-run')
+    await isComparing
+  }
+  await bash('git commit -q --dry-run')
+  release()
+  await second
+  await quiet()
+  assert.match(world.told.join(), /could not be told \(broken\)/)
+  assert.deepEqual(world.judged, ['src/b.py'])
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/b.py', 'src/a.py'])
 })
 
 test('a commit has judged what a command in the background wrote to a file after an earlier commit with an Edit of it', async () => {

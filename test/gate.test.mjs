@@ -281,7 +281,7 @@ test('Node starts for a command only when the mod does not compare all that it m
   assert.equal(starts('ls'), true)
   record(true)
   for (const command of ['ls', 'echo x > src/a.py', 'patch -p1 < x.diff']) assert.deepEqual([starts(command), starts(command, join(project, 'docs'))], [false, false], command)
-  for (const command of ['git commit -m x', 'git -c core.hooksPath=x pull', 'git config --remove-section hook.tdd-check', 'cp a TDD.config.json']) {
+  for (const command of ['git commit -m x', 'git merge --continue', 'git -c core.hooksPath=x pull', 'git config --remove-section hook.tdd-check', 'cp a TDD.config.json']) {
     assert.equal(starts(command), true, command)
   }
 })
@@ -442,9 +442,11 @@ test('a commit is refused where git does not run the check, and the gate registe
   const env = { ...process.env, PATH: withOldGit(project) }
   assert.match(runHook('PreToolUse', project, call, { tool: 'Bash', env }).stdout, /needs git 2\.54 or newer, and this is git version/)
   assert.equal(run(folder(), 'git commit -m x'), null)
-  git(project, 'config', '--remove-section', 'hook.tdd-check')
-  assert.equal(run(project, 'git commit -m x'), null)
-  assert.match(execFileSync('git', ['hook', 'list', 'pre-commit'], { cwd: project, encoding: 'utf8' }), /tdd-check/)
+  for (const command of ['git commit -m x', 'git merge --continue', 'git -C . cherry-pick --continue', 'git revert --continue']) {
+    git(project, 'config', '--remove-section', 'hook.tdd-check')
+    assert.equal(run(project, command), null)
+    assert.match(execFileSync('git', ['hook', 'list', 'pre-commit'], { cwd: project, encoding: 'utf8' }), /tdd-check/, command)
+  }
 })
 
 test('the gate stands aside where the project starts one of its own', () => {
