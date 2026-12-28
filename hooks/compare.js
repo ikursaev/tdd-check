@@ -5,13 +5,16 @@
 // after the command is taken before the agent gets its answer; the model judges while it goes on. In <checkout>/.tdd:
 //
 //   compare/           the index and the objects
-//   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command. The gate leaves out its
-//                      text rules for a call that has one, and the git hook knows by it what nobody has judged yet.
-//                      Removed once the changes are found; one that stays holds back commits of what changed since.
-//                      `reason` says why it stays when that is for good, `goesOn` that the command does after its answer,
-//                      `failed` that the comparison did, until the next one. `covers`: no write of the command escapes
-//                      the comparison, so the gate need not read its text (../gate/tdd-gate.sh).
-//   running/<id>.index git's own index before the command
+//   running/<id>.json  { at, session, tree, stash, head, busy }: the state before the command, and its time. The gate
+//                      leaves out its text rules for a call that has one, and the git hook knows by it what nobody has
+//                      judged yet. Removed once the changes are found; one that stays holds back commits of what changed
+//                      since. `reason` says why it stays when that is for good, `goesOn` that the command does after its
+//                      answer, `failed` that the comparison did, until the next one. `covers`: no write of the command
+//                      escapes the comparison, so the gate need not read its text (../gate/tdd-gate.sh).
+//                      Of a command that goes on, it is the state when all was last judged, and `began` is the time of
+//                      the command.
+//   running/<id>.index git's own index in that state
+//   running/<id>.next  the one of a later state, until all is judged that the command wrote before it
 //   running/<id>.done  when the command ended
 //   written/<file>     "<time> <blob>": when the mod last knew of a write to the file, so that it isn't taken for
 //                      another command's. The blob is "-" for a Write or an Edit.
@@ -48,11 +51,12 @@ enter() {
   export GIT_OBJECT_DIRECTORY=$own/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=$common/objects
 }`
 
-// Prints "<tree> <stash> <HEAD> <whether a merge or the like is under way>" of a checkout, HEAD only in the last case.
-// With a record's start it also leaves the record. The objects of a day go when no command runs.
+// Prints "<tree> <stash> <head> <whether a merge or the like is under way>" of a checkout. The head is HEAD and what is
+// merged into it, only in the last case. With a record's start it also leaves the record, and for a command that goes on
+// a copy of git's index. The objects of a day go when no command runs.
 const SNAPSHOT = `${ENTER}
 enter "$1" || exit
-id=$2; folders=$3; record=$4
+id=$2; folders=$3; record=$4; goes_on=$5
 index=$own/index.$id
 export GIT_INDEX_FILE=$index
 [ -d .tdd/running ] || mkdir -p .tdd/running
@@ -62,6 +66,9 @@ if [ -n "$record" ] && [ -n "$(find "$own/born" -mtime +0 2>/dev/null)" ]; then
   [ -e "$1" ] || rm -rf "$own"
 fi
 [ -d "$own/objects" ] || { mkdir -p "$own/objects"; : > "$own/born"; }
+keep_index() { ln -f "$dir/index" ".tdd/running/$id.$1" 2>/dev/null || cp "$dir/index" ".tdd/running/$id.$1" 2>/dev/null; }
+# Before the tree, so that nothing staged in between is taken as known without being judged.
+[ -z "$goes_on" ] || keep_index next
 if ! cp -p "$own/index" "$index" 2>/dev/null && cp -p "$dir/index" "$index" 2>/dev/null; then
   set --
   for folder in $folders; do set -- "$@" ":(exclude)$folder"; done
@@ -77,15 +84,15 @@ stash=-; head=-; busy=0
 if [ -f "$common/refs/stash" ]; then read -r stash < "$common/refs/stash"
 elif [ -f "$common/packed-refs" ]; then stash=$(sed -n 's/ refs\\/stash$//p' "$common/packed-refs"); fi
 for name in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [ ! -e "$dir/$name" ] || busy=1; done
-[ $busy = 0 ] || head=$(git rev-parse -q --verify HEAD)
+[ $busy = 0 ] || head=$({ git rev-parse -q --verify HEAD; cat "$dir/MERGE_HEAD" "$dir/CHERRY_PICK_HEAD" "$dir/REVERT_HEAD" 2>/dev/null; } | tr '\\n' ,)
 if [ -n "$record" ]; then
-  ln -f "$dir/index" ".tdd/running/$id.index" 2>/dev/null || cp "$dir/index" ".tdd/running/$id.index" 2>/dev/null
+  keep_index index
   echo "$record,\\"tree\\":\\"$tree\\",\\"stash\\":\\"\${stash:--}\\",\\"head\\":\\"\${head:--}\\",\\"busy\\":\\"$busy\\"}" > ".tdd/running/$id.part"
   mv -f ".tdd/running/$id.part" ".tdd/running/$id.json"
 fi
 echo "$tree \${stash:--} \${head:--} $busy"`
 
-// Prints the changed files, then where their new texts were before: the snapshot, HEAD and the stash, then git's index.
+// Prints the changed files, then where their new texts were before: the snapshot, HEAD and the stash, git's index.
 const CHANGES = `${ENTER}
 enter "$1" || exit
 new=$own/new.$$
@@ -94,7 +101,6 @@ changed=$(git -c core.quotePath=false diff-tree -r --no-renames --diff-filter=d 
 echo "$changed" | cut -d' ' -f4 | sort -u > "$new"
 echo "$changed"; echo ===
 git ls-tree -r "$2" | grep -Ff "$new"; echo ===
-git rev-parse -q --verify HEAD; echo ===
 for commit in HEAD "$4" "$4^3"; do git -c core.quotePath=false ls-tree -r "$commit" -- $5 2>/dev/null | grep -Ff "$new"; done; echo ===
 git -c core.quotePath=false ls-files -s -- $5
 rm -f "$new"`
@@ -141,8 +147,9 @@ export function placesIn(command, cwd, checkouts) {
   return checkouts.filter((root) => found.has(root))
 }
 
-async function snapshot($, id, { checkout, settings }, record) {
-  const [tree, stash, head, busy] = (await sh($, SNAPSHOT, [checkout, id, settings.folders.join(' '), record])).trim().split(' ')
+async function snapshot($, id, { checkout, settings }, record, goesOn = false) {
+  const args = [checkout, id, settings.folders.join(' '), record, goesOn ? 'yes' : '']
+  const [tree, stash, head, busy] = (await sh($, SNAPSHOT, args)).trim().split(' ')
   return { tree, stash, head, busy }
 }
 
@@ -150,12 +157,12 @@ async function snapshot($, id, { checkout, settings }, record) {
 async function changesIn($, root, before, after, settings) {
   if (before.tree === after.tree) return []
   const out = await sh($, CHANGES, [root, before.tree, after.tree, before.stash, settings.folders.join(' ')])
-  const [changed, there, head, committed, staged] = out.split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
+  const [changed, there, committed, staged] = out.split('===\n').map((part) => part.split('\n').filter((line) => line !== ''))
   if (changed.length === 0) return []
   const seen = new Set(there.map((line) => line.split(/[ \t]/)[2]))
   const known = new Set(committed.map((line) => line.replace(/^\S+ \S+ /, '')))
   // A merge or a rebase that stopped: git wrote what is in its index, and the files in conflict.
-  if (after.busy === '1' && (before.busy === '0' || before.head !== head[0])) {
+  if (after.busy === '1' && (before.busy === '0' || before.head !== after.head)) {
     for (const line of staged) {
       const [, blob, stage, file] = /^\S+ (\S+) (\d)\t(.*)$/.exec(line)
       known.add(stage === '0' ? `${blob}\t${file}` : file)
@@ -192,12 +199,13 @@ const tooMany = (count) =>
   `it changed ${count} files in the checked folders, and at most ${MOST_JUDGED} are judged for one command. Undo it, or go in smaller steps with a commit after each`
 
 /**
- * Has judged what a command changed in a checkout since `before`. Returns { writes }, or { reason } when it can't be.
+ * Has judged what a command changed in a checkout since `before`. Returns { writes, after }, `after` being the state it
+ * compared with, or { reason } when it can't be.
  * `call` is { id, agentId, at, command }, without the command when it ran long ago.
  */
 async function judgeChanges($, call, settings, checkout, before) {
   const { id, agentId, at } = call
-  const after = await snapshot($, id, { checkout, settings }, '')
+  const after = { at: await $.clock.now(), ...(await snapshot($, id, { checkout, settings }, '', before.goesOn)) }
   const changes = []
   for (const change of await changesIn($, checkout, before, after, settings)) {
     const left = await unseen($, checkout, change, at)
@@ -219,11 +227,11 @@ async function judgeChanges($, call, settings, checkout, before) {
     await runAndJudge($, write, { checkout, settings }, texts, async () => null)
     await noteWrite($, checkout, file, now)
   }
-  return { writes }
+  return { writes, after }
 }
 
 async function forget($, checkout, id) {
-  for (const end of ['json', 'index', 'done']) await discard($, `${checkout}/.tdd/running/${id}.${end}`)
+  for (const end of ['json', 'index', 'next', 'done']) await discard($, `${checkout}/.tdd/running/${id}.${end}`)
 }
 
 /** Leaves the record of a command that goes on after its answer, so that each commit has judged what is new. */
@@ -234,15 +242,27 @@ async function goOn($, checkout, id, { reason, failed, ...record }) {
 }
 
 /**
+ * Leaves the record of a command that goes on with the state `after`, until which all is judged or came from git: only
+ * what is written later may hold a commit back.
+ */
+async function moveOn($, checkout, id, record, after) {
+  const path = `${checkout}/.tdd/running/${id}`
+  if (await $.fs.exists(`${path}.next`)) await $.fs.rename(`${path}.next`, `${path}.index`)
+  // Still there when both are links to the same file.
+  await discard($, `${path}.next`)
+  await goOn($, checkout, id, { began: record.at, ...record, ...after })
+}
+
+/**
  * Finds what the command changed in a checkout, has it judged and runs its new tests. Where that fails, the record
  * stays. Returns what to tell the agent.
  */
 async function settle($, call, settings, checkout, record) {
   const path = `${checkout}/.tdd/running/${call.id}.json`
   try {
-    const { reason, writes } = await judgeChanges($, call, settings, checkout, record)
+    const { reason, writes, after } = await judgeChanges($, call, settings, checkout, record)
     if (reason === undefined) {
-      await (record.goesOn ? goOn($, checkout, call.id, record) : forget($, checkout, call.id))
+      await (record.goesOn ? moveOn($, checkout, call.id, record, after) : forget($, checkout, call.id))
       return await testCommand($, call, { checkout, settings }, writes)
     }
     await save($, path, { ...record, reason })
@@ -330,7 +350,7 @@ export async function compareLeft($) {
       const id = name.slice(0, -5)
       const record = JSON.parse(await $.fs.read(`${folder}/${name}`))
       const ended = names.includes(`${id}.done`) ? Number(await $.fs.read(`${folder}/${id}.done`)) : null
-      const isPast = now - record.at > COMMAND_LIFE
+      const isPast = now - (record.began ?? record.at) > COMMAND_LIFE
       const isOver = ended === null ? isPast : now - ended > COMPARE_LIFE
       if (record.session === session ? live.has(id) : !isOver && record.reason === undefined) continue
       const left = { ...record, goesOn: record.goesOn && !isPast }

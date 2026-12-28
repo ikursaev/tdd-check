@@ -164,7 +164,7 @@ The gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook
 - `pending/`: writes without a verdict, with the prompt for the model. Deleted once judged.
 - `refused/`: refused writes that still stand.
 - `ran/`: which content of each test file last ran.
-- `running/`: the state before each shell command, deleted once its changes are known.
+- `running/`: the state before each shell command, deleted once its changes are known. For a command that goes on, the state when its changes were last judged.
 - `compare/`: git's fingerprints of the checked folders, renewed daily.
 - `written/`: when each file was last judged.
 - `usage/`: create it to log each model call's verdict and tokens. Logs may quote your code.

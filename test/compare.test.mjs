@@ -121,9 +121,14 @@ async function bash(command, { during = async () => {}, result, ...more } = {}) 
   return { ...outcome, context }
 }
 
-async function edit(file, old_string, new_string) {
+/** Edits a file as Claude would. `before` runs between the mod's part and the write. */
+async function edit(file, old_string, new_string, before = async () => {}) {
   const e = { tool: 'Edit', file_path: join(main, file), old_string, new_string, tool_use_id: `t${(count += 1)}` }
-  await handlerOf('Edit')($, e, async () => (put(file, readFileSync(join(main, file), 'utf8').replace(old_string, () => new_string)), { result: 'ok' }))
+  await handlerOf('Edit')($, e, async () => {
+    await before()
+    put(file, readFileSync(join(main, file), 'utf8').replace(old_string, () => new_string))
+    return { result: 'ok' }
+  })
 }
 
 const running = (root = main) => (existsSync(join(root, '.tdd/running')) ? readdirSync(join(root, '.tdd/running')) : [])
@@ -607,6 +612,118 @@ test('each commit has judged what a command in the background wrote until then',
   world.late = 16 * 60_000
   await bash('git commit -qm x --allow-empty')
   assert.deepEqual(running(), [])
+})
+
+/** Leaves a branch `apart` that changes src/m.py in another place than main does: their merge is a text of neither. */
+function branchApart(more = 'true') {
+  const m = (first, last) => put('src/m.py', `${first}\n${'#\n'.repeat(8)}${last}\n`)
+  m('x = 1', 'y = 1')
+  sh('git add -A; git commit -qnm m; git checkout -qB apart')
+  m('x = 1', 'y = 2')
+  sh(`${more}; git commit -qnam apart; git checkout -q main`)
+  m('x = 2', 'y = 1')
+  sh('git commit -qnam main')
+}
+const inBackground = (command) => bash(command, { run_in_background: true, result: { backgroundTaskId: 'b1' } })
+
+test('a merge can be committed while a command goes on in the background', async () => {
+  branchApart()
+  await inBackground('true')
+  assert.equal((await bash('git merge -q --no-commit apart')).status, 0)
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.equal(sh('git diff --quiet HEAD^2 apart').status, 0)
+  assert.deepEqual([world.judged, running().length], [[], 2])
+})
+
+test('a merge with a conflict can be committed while a command goes on, once an Edit has resolved it', async () => {
+  branchApart(`${SED} s/1/5/ src/a.py`)
+  sh(`${SED} s/1/9/ src/a.py; git commit -qnam m`)
+  await inBackground('true')
+  assert.equal((await bash('git merge -q apart')).status, 1)
+  await edit('src/a.py', readFileSync(join(main, 'src/a.py'), 'utf8'), 'def a():\n    return 14\n')
+  await quiet()
+  await bash('git add -A')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.equal(sh('git diff --quiet HEAD^2 apart').status, 0)
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+test('a merge that follows one that was given up can be committed while a command goes on', async () => {
+  branchApart()
+  sh(`git checkout -qB later apart; ${SED} 's/y = 2/y = 3/' src/m.py; git commit -qnam later; git checkout -q main`)
+  await inBackground('true')
+  await bash('git merge -q --no-commit apart')
+  await bash('git commit -q --dry-run')
+  await bash('git merge --abort')
+  await bash('git merge -q --no-commit later')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.equal(sh('git diff --quiet HEAD^2 later').status, 0)
+  assert.deepEqual(world.judged, [])
+})
+
+test('a staged text of a merge can be committed while a command goes on, also when the file has changed since', async () => {
+  branchApart()
+  await inBackground('true')
+  await bash('git merge -q --no-commit apart')
+  await bash('echo "z = 1" >> src/m.py')
+  await quiet()
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.equal(sh('git diff --quiet HEAD^2 apart').status, 0)
+  assert.deepEqual(world.judged, ['src/m.py'])
+})
+
+test('a commit has judged what a command in the background wrote to a file after an earlier commit with an Edit of it', async () => {
+  await inBackground('true')
+  await edit('src/a.py', 'return 1', 'return 8')
+  await quiet()
+  assert.equal((await bash('git commit -qam x')).stderr, '')
+  put('src/a.py', 'def a():\n    return 9\n')
+  assert.equal((await bash('git commit -qam y')).stderr, '')
+  await quiet()
+  assert.deepEqual(world.judged, ['src/a.py', 'src/a.py'])
+  assert.match(world.prompts[1], /return 9/)
+})
+
+test('an Edit that runs while another agent commits is judged once, also when a command goes on in the background', async () => {
+  await inBackground('true')
+  await edit('src/a.py', 'return 1', 'return 8', () => bash('git commit -qm x --allow-empty'))
+  await quiet()
+  assert.equal((await bash('git commit -qam y')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+test('what a command in the background writes between the comparison of a commit and the git hook is refused, then judged', async () => {
+  await inBackground('true')
+  await bash('git commit -qm x --allow-empty')
+  let snapshots = 0
+  world.beforeRun = async (argv) => {
+    // The first is that of the command in the background, the second the one before the commit.
+    if (argv[2]?.includes('write-tree') && (snapshots += 1) === 2) put('src/a.py', 'x = 1\n')
+  }
+  assert.match((await bash('git commit -qam x')).stderr, /nothing has judged them[^]*- src\/a\.py/)
+  assert.deepEqual(world.judged, [])
+  assert.equal((await bash('git commit -qam x')).stderr, '')
+  assert.deepEqual(world.judged, ['src/a.py'])
+})
+
+test('more files than are judged for one command hold back each commit, also when the command goes on', async () => {
+  await inBackground('true')
+  await bash('git commit -qm x --allow-empty')
+  for (let i = 0; i < 12; i += 1) put(`src/n${i}.py`, `x = ${i}\n`)
+  sh('git add -A')
+  for (let i = 0; i < 2; i += 1) assert.match((await bash('git commit -qm x')).stderr, /changed 12 files[^]*- src\/n1\.py/)
+  await bash('git rm -qf src/n1.py src/n2.py src/n3.py')
+  assert.equal((await bash('git commit -qm x')).stderr, '')
+  assert.deepEqual([world.judged.length, running().length], [9, 2])
+})
+
+test('a command in the background is followed for 15 minutes from its start, however often a commit has judged it', async () => {
+  await inBackground('true')
+  for (const [minutes, files] of [[10, 2], [14, 2], [16, 0]]) {
+    world.late = minutes * 60_000
+    await bash('git commit -qm x --allow-empty')
+    assert.equal(running().length, files, `${minutes} minutes`)
+  }
 })
 
 test('a commit has judged what a job wrote after its command had ended', async () => {

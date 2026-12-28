@@ -29,7 +29,7 @@ export const isCompared = (checkout, id) => /^[\w-]+$/.test(id ?? '') && existsS
 export const isComparing = (checkout) =>
   commandsIn(checkout).some(({ ended, reason, failed }) => ended !== null && reason === undefined && !failed && Date.now() - ended < COMPARE_LIFE)
 
-/** The texts in the checked folders before the command, as "<blob>\t<path>": on the disk, and staged. */
+/** The texts in the checked folders in the state of a record, as "<blob>\t<path>": on the disk, and staged. */
 function textsBefore(checkout, { id, tree }) {
   const git = (env, ...args) =>
     execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8', maxBuffer: 2 ** 30, env: { ...process.env, ...env } }).split('\0')
@@ -41,7 +41,7 @@ function textsBefore(checkout, { id, tree }) {
   ])
 }
 
-/** Whether the mod knew of this text of the file, or of a later Write or Edit, after the command began. */
+/** Whether the mod knew of this text of the file, or of a later Write or Edit, after the state of the record. */
 function isKnown(checkout, [path, blob], at) {
   const [time, noted] = textOf(join(checkout, '.tdd/written', path))?.split(' ') ?? ['0']
   return Number(time) >= at && (noted === '-' || noted === blob)

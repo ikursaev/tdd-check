@@ -55,8 +55,14 @@ async function checkWrite($, e, next, place) {
   const run = async () => {
     await leaveMarker($, e, place.checkout)
     hasRun = true
-    if (place.settings.judgeInBackground) await noteWrite($, place.checkout, e.file_path.slice(place.checkout.length + 1))
-    return testWrite($, e, place, texts, await next(e))
+    const note = async () => {
+      if (place.settings.judgeInBackground) await noteWrite($, place.checkout, e.file_path.slice(place.checkout.length + 1))
+    }
+    await note()
+    const answer = await next(e)
+    // Again, as another agent's commit may have compared the checkout just before the write.
+    await note()
+    return testWrite($, e, place, texts, answer)
   }
   try {
     if (!place.settings.judgeInBackground) return await judgeAndRun($, e, place, texts, run)
