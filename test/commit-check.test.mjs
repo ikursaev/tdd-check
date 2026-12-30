@@ -155,7 +155,7 @@ test('a run leaves no record when it collects only, runs in a hook or is outside
   assert.equal(existsSync(join(project, '.tdd')), false)
 })
 
-test('a commit that no session of Claude makes needs no run, and none does without the plugin', () => {
+test('a commit that no session of Claude makes needs no run, and one without the plugin goes through with a warning', () => {
   const project = repository()
   put(project, { 'tests/test_a.py': FAILING })
   assert.match(commit(project), /no run is recorded/)
@@ -163,7 +163,10 @@ test('a commit that no session of Claude makes needs no run, and none does witho
   assert.equal(status, 0, stderr)
   put(project, { 'tests/test_a.py': PASSING })
   git(project, 'config', 'hook.tdd-check.command', git(project, 'config', 'hook.tdd-check.command').stdout.trim().replaceAll(PLUGIN, '/gone'))
-  assert.equal(commit(project), null)
+  git(project, 'add', '-A')
+  const unchecked = git(project, 'commit', '-q', '-m', 'x')
+  assert.equal(unchecked.status, 0)
+  assert.match(unchecked.stderr, /^tdd-check: nothing checked this commit, \/gone\/gate\/commit-check\.mjs is missing\. .*\n$/)
 })
 
 test('the hooks and files of the project stay as they are', () => {

@@ -61,7 +61,10 @@ const $ = {
       await world.beforeRun(argv)
       return new Promise((resolve) => {
         const done = (error, stdout, stderr) => resolve({ exitCode: error ? (error.code ?? 1) : 0, stdout, stderr })
-        execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env: { ...env, ...options.env }, maxBuffer: 2 ** 28 }, done).stdin.end(options.stdin ?? '')
+        const { stdin } = execFile(argv[0], argv.slice(1), { cwd: options.cwd ?? main, env: { ...env, ...options.env }, maxBuffer: 2 ** 28 }, done)
+        // A command may end before it has read its input.
+        stdin.on('error', () => {})
+        stdin.end(options.stdin ?? '')
       })
     },
   },

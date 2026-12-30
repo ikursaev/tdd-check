@@ -38,7 +38,7 @@ To update:
     /plugin marketplace update tdd-check
     /plugin update tdd-check@tdd-check
 
-To remove it, uninstall the plugin. The commit check then does nothing any more; `git config --remove-section hook.tdd-check` takes out its entries too (up to 5.1 also `tdd-check`), and `.git/tdd-check/` can be deleted.
+To remove it, uninstall the plugin. Commits are then no longer checked, and each one says so. `git config --remove-section hook.tdd-check` ends that by taking out the commit check's entries (up to 5.1 also `tdd-check`), and `.git/tdd-check/` can be deleted.
 
 **From 4.x**, which kept a copy in the project: remove `.claude/skills/tdd-check`, its four hooks in `.claude/settings.json`, its entry in `.pre-commit-config.yaml` or `.git/hooks/pre-commit`, and `tdd_record` in `conftest.py`, all in one commit. While a project starts the gate of its copy, the plugin's stands aside.
 
@@ -154,7 +154,7 @@ A git hook checks each commit, those from scripts included. It runs no tests.
 
 In a merge it checks only files that match neither side. Git runs no hook for the commits of a rebase, nor for those of a cherry-pick or a revert that meets no conflict. After a conflict, `git merge --continue`, `git cherry-pick --continue` and `git revert --continue` count as a `git commit`.
 
-The start of a session registers the hook in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorders of test runs in the environment of the session's commands: on `PYTHONPATH` for pytest and, if the project has a `package.json`, in `NODE_OPTIONS`. Every `node` of the session then loads a small file, which does nothing unless it runs tests. A command or script that sets `NODE_OPTIONS` must keep its value (`NODE_OPTIONS="$NODE_OPTIONS --experimental-vm-modules" jest`), or its run isn't recorded. No file of the project changes. With a git older than 2.54, the session says so and Claude's commits are refused.
+The start of a session registers the hook in the clone's own git settings (`hook.tdd-check` in `.git/config`), beside the project's hooks and for all its worktrees. It also puts the recorders of test runs in the environment of the session's commands: on `PYTHONPATH` for pytest and, if the project has a `package.json`, in `NODE_OPTIONS`. Every `node` of the session then loads a small file, which does nothing unless it runs tests. A command or script that sets `NODE_OPTIONS` must keep its value (`NODE_OPTIONS="$NODE_OPTIONS --experimental-vm-modules" jest`), or its run isn't recorded. No file of the project changes. If the plugin's folder is gone, a commit goes through with a warning; the next session registers the hook again. With a git older than 2.54, the session says so and Claude's commits are refused.
 
 The gate refuses Claude's `--no-verify` and changes to `core.hooksPath` or `hook.*`. It ignores quoted text, but doesn't look into scripts.
 

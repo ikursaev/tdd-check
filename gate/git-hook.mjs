@@ -1,5 +1,5 @@
 // The commit check (commit-check.mjs) in the clone's own git settings, as `hook.tdd-check`. Git 2.54 and newer run it
-// before every commit in every worktree, beside the hooks the project has. When this plugin is gone, it does nothing.
+// before every commit in every worktree, beside the hooks the project has. When this plugin is gone, it only warns.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -8,7 +8,10 @@ const PLUGIN = dirname(import.meta.dirname)
 export const RECORDER = join(PLUGIN, 'record')
 export const quoted = (path) => `'${path.replaceAll("'", `'\\''`)}'`
 const CHECK = quoted(join(PLUGIN, 'gate/commit-check.mjs'))
-const COMMAND = `[ ! -e ${CHECK} ] || node ${CHECK}`
+const ADVICE = 'Start a session of Claude Code here to register it again, or remove it: git config --remove-section hook.tdd-check'
+const WARNING = `printf '%s\\n' 'tdd-check: nothing checked this commit, '${CHECK}' is missing. ${ADVICE}' >&2`
+// It starts as in earlier versions, which read the path in it (isNewerThere).
+const COMMAND = `[ ! -e ${CHECK} ] || node ${CHECK} || exit; [ -e ${CHECK} ] || ${WARNING}`
 
 const git = (project, ...args) => spawnSync('git', ['-C', project, ...args], { encoding: 'utf8' })
 
